@@ -1,0 +1,169 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g., 1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [windows-latest]
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact_name: build-x86_64-pc-windows-msvc
+            installer_name: build-x86_64-pc-windows-msvc.msi
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: ./security-tool
+
+      - name: Build Tauri App
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+        with:
+          tagName: v__VERSION__
+          releaseName: 'Security Scanner v__VERSION__'
+          releaseBody: |
+            ## Security Scanner v__VERSION__
+
+            ### Changes
+            - See commit history for details
+
+            ### Downloads
+            - **MSI Installer**: `build-x86_64-pc-windows-msvc.msi`
+            - **Portable EXE**: `build-x86_64-pc-windows-msvc.exe`
+
+            ### Verification
+            Verify signatures using the public key in the repository.
+          args: --target ${{ matrix.target }}
+
+      - name: Upload MSI Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}-msi
+          path: security-tool/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+          retention-days: 30
+
+      - name: Upload Portable EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}-exe
+          path: security-tool/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+          retention-days: 30
+
+  release:
+    name: Create Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Prepare release files
+        run: |
+          mkdir -p release-files
+          find artifacts -name "*.msi" -o -name "*.exe" | xargs -I {} cp {} release-files/
+          cd release-files
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: release-files/*
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
+      - name: Generate Updater JSON
+        run: |
+          cd release-files
+          # Create updater JSON for tauri-updater
+          VERSION=${GITHUB_REF_NAME#v}
+          cat > build-x86_64-pc-windows-msvc.json << EOF
+          {
+            "version": "$VERSION",
+            "notes": "See release notes",
+            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "platforms": {
+              "windows-x86_64": {
+                "signature": "",
+                "url": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/build-x86_64-pc-windows-msvc.msi"
+              }
+            }
+          }
+          EOF
+
+      - name: Upload Updater JSON
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-json
+          path: release-files/*.json
+          retention-days: 90
+
+  sign:
+    name: Code Sign (Windows)
+    needs: build
+    runs-on: windows-latest
+    if: startsWith(github.ref, 'refs/tags/v') && secrets.CODE_SIGN_CERT != ''
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Import Code Signing Certificate
+        uses: Azure/import-pfx@v1
+        with:
+          pfx-base64: ${{ secrets.CODE_SIGN_CERT }}
+          pfx-password: ${{ secrets.CODE_SIGN_PASSWORD }}
+
+      - name: Sign Executables
+        run: |
+          $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object -First 1
+          $files = Get-ChildItem artifacts -Recurse -Include *.exe,*.msi
+          foreach ($file in $files) {
+            Write-Host "Signing $($file.FullName)"
+            Set-AuthenticodeSignature -FilePath $file.FullName -Certificate $cert -TimestampServer "http://timestamp.digicert.com"
+          }
+
+      - name: Upload Signed Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-artifacts
+          path: artifacts
+          retention-days: 30

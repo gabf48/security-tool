@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Security Scanner</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <div class="logo">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                        <path d="M9 12l2 2 4-4"/>
+                    </svg>
+                    <span>Security Scanner</span>
+                </div>
+                <div class="version-info" id="versionInfo">v1.0.0</div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main">
+            <!-- Status Panel -->
+            <section class="status-panel" id="statusPanel">
+                <div class="status-header">
+                    <h2>System Status</h2>
+                    <span class="status-indicator" id="statusIndicator">
+                        <span class="status-dot"></span>
+                        <span class="status-text">Ready</span>
+                    </span>
+                </div>
+                <div class="status-grid" id="statusGrid">
+                    <!-- Populated by JS -->
+                </div>
+                <div class="last-scan" id="lastScan" style="display: none;">
+                    <span class="label">Last Scan:</span>
+                    <span class="value" id="lastScanTime">Never</span>
+                </div>
+            </section>
+
+            <!-- Action Buttons -->
+            <section class="actions">
+                <button class="btn btn-primary btn-large" id="scanBtn">
+                    <svg class="btn-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="8"/>
+                        <path d="M21 21l-4.35-4.35"/>
+                    </svg>
+                    <span>Start Scan</span>
+                    <span class="btn-loading" style="display: none;">
+                        <svg class="spinner" width="20" height="20" viewBox="0 0 24 24">
+                            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/>
+                        </svg>
+                        Scanning...
+                    </span>
+                </button>
+
+                <div class="btn-group">
+                    <button class="btn btn-secondary" id="updateBtn">
+                        <svg class="btn-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 12a9 9 0 0 1-9 9c-2.52 0-4.93-.98-6.74-2.6L2 22l2.99-4.24C2.98 16.93 2 14.52 2 12a10 10 0 1 1 20 0"/>
+                        </svg>
+                        <span>Check Updates</span>
+                    </button>
+                    <button class="btn btn-secondary" id="historyBtn">
+                        <svg class="btn-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+                        </svg>
+                        <span>History</span>
+                    </button>
+                    <button class="btn btn-secondary" id="settingsBtn">
+                        <svg class="btn-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="3"/>
+                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                        </svg>
+                        <span>Settings</span>
+                    </button>
+                </div>
+            </section>
+
+            <!-- Progress Section (hidden during scan) -->
+            <section class="progress-section" id="progressSection" style="display: none;">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+                <div class="progress-text" id="progressText">Initializing...</div>
+                <div class="progress-details" id="progressDetails"></div>
+            </section>
+
+            <!-- Results Summary (shown after scan) -->
+            <section class="results-summary" id="resultsSummary" style="display: none;">
+                <div class="summary-cards" id="summaryCards"></div>
+                <div class="results-actions">
+                    <button class="btn btn-primary" id="viewReportBtn">View Full Report</button>
+                    <button class="btn btn-secondary" id="emailReportBtn">Email Report</button>
+                    <button class="btn btn-secondary" id="saveReportBtn">Save Report</button>
+                </div>
+            </section>
+        </main>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <div class="footer-links">
+                <a href="#" id="githubLink">GitHub</a>
+                <span class="divider">|</span>
+                <a href="#" id="issuesLink">Report Issue</a>
+                <span class="divider">|</span>
+                <span>v<span id="footerVersion">1.0.0</span></span>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Modals -->
+    <div class="modal-overlay" id="modalOverlay"></div>
+
+    <!-- Settings Modal -->
+    <div class="modal" id="settingsModal">
+        <div class="modal-header">
+            <h3>Settings</h3>
+            <button class="modal-close" id="settingsClose">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="settings-tabs">
+                <button class="tab-btn active" data-tab="scan">Scan Options</button>
+                <button class="tab-btn" data-tab="email">Email Config</button>
+                <button class="tab-btn" data-tab="updater">Auto-Update</button>
+            </div>
+
+            <div class="tab-content active" id="tab-scan">
+                <div class="setting-group">
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkWindowsUpdates" checked>
+                        <span>Windows Updates</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkBitlocker" checked>
+                        <span>BitLocker Encryption</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkDefender" checked>
+                        <span>Windows Defender</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkFirewall" checked>
+                        <span>Windows Firewall</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkUAC" checked>
+                        <span>User Account Control</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkSMBv1" checked>
+                        <span>SMBv1 Protocol</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkServices" checked>
+                        <span>Unnecessary Services</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkAudit" checked>
+                        <span>Audit Policy</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkPasswords" checked>
+                        <span>Password Policy</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkRegistry" checked>
+                        <span>Registry Hardening</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="tab-content" id="tab-email">
+                <div class="setting-group">
+                    <label class="setting-item toggle">
+                        <input type="checkbox" id="chkEmailEnabled">
+                        <span>Enable Email Reports</span>
+                    </label>
+                    <div class="form-field">
+                        <label>SMTP Server</label>
+                        <input type="text" id="txtSmtpServer" placeholder="smtp.gmail.com">
+                    </div>
+                    <div class="form-field">
+                        <label>SMTP Port</label>
+                        <input type="number" id="txtSmtpPort" value="587">
+                    </div>
+                    <div class="form-field">
+                        <label>Username</label>
+                        <input type="text" id="txtEmailUser" placeholder="your@email.com">
+                    </div>
+                    <div class="form-field">
+                        <label>Password (App Password)</label>
+                        <input type="password" id="txtEmailPass" placeholder="••••••••">
+                    </div>
+                    <div class="form-field">
+                        <label>From Address</label>
+                        <input type="email" id="txtEmailFrom" placeholder="Security Scanner &lt;noreply@domain.com&gt;">
+                    </div>
+                    <div class="form-field">
+                        <label>To Addresses (comma separated)</label>
+                        <input type="text" id="txtEmailTo" placeholder="admin@domain.com">
+                    </div>
+                    <label class="setting-item toggle">
+                        <input type="checkbox" id="chkEmailTls" checked>
+                        <span>Use TLS</span>
+                    </label>
+                    <button class="btn btn-secondary" id="testEmailBtn">Test Email</button>
+                </div>
+            </div>
+
+            <div class="tab-content" id="tab-updater">
+                <div class="setting-group">
+                    <div class="form-field">
+                        <label>GitHub Repository</label>
+                        <input type="text" id="txtGithubRepo" placeholder="owner/repo">
+                    </div>
+                    <div class="form-field">
+                        <label>Check Interval (hours)</label>
+                        <input type="number" id="txtUpdateInterval" value="24" min="1">
+                    </div>
+                    <label class="setting-item toggle">
+                        <input type="checkbox" id="chkAutoDownload" checked>
+                        <span>Auto-download updates</span>
+                    </label>
+                    <label class="setting-item toggle">
+                        <input type="checkbox" id="chkAutoCheckStartup" checked>
+                        <span>Check on startup</span>
+                    </label>
+                    <div class="update-status" id="updateStatus">
+                        <span>Current version: <strong id="currentVersion">1.0.0</strong></span>
+                        <button class="btn btn-secondary btn-sm" id="checkUpdateNowBtn">Check Now</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" id="settingsCancel">Cancel</button>
+            <button class="btn btn-primary" id="settingsSave">Save</button>
+        </div>
+    </div>
+
+    <!-- History Modal -->
+    <div class="modal" id="historyModal">
+        <div class="modal-header">
+            <h3>Scan History</h3>
+            <button class="modal-close" id="historyClose">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="history-list" id="historyList">
+                <div class="empty-state">No scan history yet</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Report Modal -->
+    <div class="modal modal-large" id="reportModal">
+        <div class="modal-header">
+            <h3>Scan Report</h3>
+            <button class="modal-close" id="reportClose">&times;</button>
+        </div>
+        <div class="modal-body">
+            <iframe id="reportFrame" style="width: 100%; height: 500px; border: none;"></iframe>
+        </div>
+    </div>
+
+    <!-- Update Available Modal -->
+    <div class="modal" id="updateModal">
+        <div class="modal-header">
+            <h3>Update Available</h3>
+            <button class="modal-close" id="updateClose">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="update-info">
+                <div class="update-version">
+                    <span class="current">Current: <strong id="currentVer">1.0.0</strong></span>
+                    <span class="arrow">→</span>
+                    <span class="new">New: <strong id="newVer">1.1.0</strong></span>
+                </div>
+                <div class="update-notes" id="updateNotes"></div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" id="updateLater">Later</button>
+            <button class="btn btn-primary" id="updateNow">Download & Install</button>
+        </div>
+    </div>
+
+    <script type="module" src="app.js"></script>
+</body>
+</html>

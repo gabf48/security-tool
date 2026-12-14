@@ -1,0 +1,99 @@
+pub mod template;
+
+use crate::config::EmailConfig;
+use crate::error::Result;
+use crate::types::ScanResult;
+use crate::reporter::template::generate_report;
+use lettre::transport::smtp::authentication::Credentials;
+use lettre::{Message, SmtpTransport, Transport};
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[derive(Clone)]
+pub struct Reporter {
+    config: EmailConfig,
+}
+
+impl Reporter {
+    pub fn new(config: EmailConfig) -> Self {
+        Self { config }
+    }
+
+    pub async fn send_report(&self, scan_result: &ScanResult) -> Result<()> {
+        if !self.config.enabled {
+            return Ok(());
+        }
+
+        let (html_body, text_body) = generate_report(scan_result);
+
+        let email = Message::builder()
+            .from(self.config.from.parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?)
+            .to(self.config.to[0].parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?)
+            .subject(format!(
+                "[Security Scan] {} - {} Issue(s) Found - {}",
+                scan_result.computer_name,
+                scan_result.summary.failed + scan_result.summary.warnings,
+                scan_result.timestamp.split(' ').next().unwrap_or("")
+            ))
+            .multipart(
+                lettre::message::MultiPart::alternative()
+                    .singlepart(
+                        lettre::message::SinglePart::builder()
+                            .header(lettre::message::header::ContentType::TEXT_PLAIN)
+                            .body(text_body)
+                    )
+                    .singlepart(
+                        lettre::message::SinglePart::builder()
+                            .header(lettre::message::header::ContentType::TEXT_HTML)
+                            .body(html_body)
+                    )
+            )
+            .map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?;
+
+        let creds = Credentials::new(
+            self.config.username.clone(),
+            self.config.password.clone()
+        );
+
+        let mailer = if self.config.use_tls {
+            SmtpTransport::relay(&self.config.smtp_server)
+                .map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?
+                .port(self.config.smtp_port)
+                .credentials(creds)
+                .timeout(Some(Duration::from_secs(30)))
+                .build()
+        } else {
+            SmtpTransport::builder_dangerous(&self.config.smtp_server)
+                .port(self.config.smtp_port)
+                .credentials(creds)
+                .timeout(Some(Duration::from_secs(30)))
+                .build()
+        };
+
+        mailer.send(&email)
+            .map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?;
+
+        Ok(())
+    }
+
+    pub async fn save_report(&self, scan_result: &ScanResult) -> Result<PathBuf> {
+        use std::fs;
+        let (html_body, _) = generate_report(scan_result);
+
+        let dir = dirs::data_dir()
+            .unwrap_or_else(|| std::env::temp_dir())
+            .join("security-scanner")
+            .join("reports");
+
+        fs::create_dir_all(&dir)?;
+
+        let filename = format!("scan-report-{}-{}.html",
+            scan_result.computer_name.replace(' ', "-"),
+            scan_result.timestamp.replace(':', "-").replace(' ', "_"));
+
+        let path = dir.join(filename);
+        fs::write(&path, html_body)?;
+
+        Ok(path)
+    }
+}

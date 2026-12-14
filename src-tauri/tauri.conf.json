@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Security Scanner",
+  "version": "1.0.0",
+  "identifier": "com.security.scanner",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Security Scanner",
+        "width": 520,
+        "height": 680,
+        "minWidth": 480,
+        "minHeight": 600,
+        "resizable": true,
+        "fullscreen": false,
+        "center": true,
+        "decorations": true,
+        "transparent": false,
+        "visible": true,
+        "devtools": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "allowDowngrades": false
+    },
+    "externalBin": [],
+    "copyright": "© 2026 Security Scanner",
+    "category": "DeveloperTool",
+    "shortDescription": "Windows Security Vulnerability Scanner",
+    "longDescription": "Scans Windows systems for security vulnerabilities and sends email reports."
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/{{GITHUB_REPO}}/releases/latest/download/{{target}}.json"
+      ],
+      "pubkey": "{{UPDATER_PUBKEY}}"
+    }
+  }
+}
