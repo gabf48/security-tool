@@ -1,6 +1,5 @@
-use crate::error::Result;
 use crate::types::{CheckResult, CheckStatus, Severity};
-use crate::scanner::{get_registry_dword, get_registry_value};
+use crate::scanner::get_registry_dword;
 
 pub async fn check() -> CheckResult {
     let mut issues = Vec::new();

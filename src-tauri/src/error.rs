@@ -34,6 +34,12 @@ pub enum ScannerError {
 
     #[error("Unknown error: {0}")]
     Unknown(String),
+
+    #[error("Supabase error: {0}")]
+    SupabaseError(String),
+
+    #[error("Anyhow error: {0}")]
+    AnyhowError(#[from] anyhow::Error),
 }
 
 pub type Result<T> = std::result::Result<T, ScannerError>;

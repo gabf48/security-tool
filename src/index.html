@@ -18,7 +18,17 @@
                     </svg>
                     <span>Security Scanner</span>
                 </div>
-                <div class="version-info" id="versionInfo">v1.0.0</div>
+                <div class="header-right">
+                    <span class="user-email" id="userEmail" style="display: none;"></span>
+                    <div class="version-info" id="versionInfo">v1.0.0</div>
+                    <button type="button" class="btn-logout" id="logoutBtn" title="Sign out" style="display: none;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                            <polyline points="16 17 21 12 16 7"/>
+                            <line x1="21" y1="12" x2="9" y2="12"/>
+                        </svg>
+                    </button>
+                </div>
             </div>
         </header>
 
@@ -44,12 +54,17 @@
 
             <!-- Action Buttons -->
             <section class="actions">
-                <button class="btn btn-primary btn-large" id="scanBtn">
-                    <svg class="btn-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="11" cy="11" r="8"/>
-                        <path d="M21 21l-4.35-4.35"/>
+                <button class="btn-scan" id="scanBtn">
+                    <svg class="btn-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <circle cx="12" cy="12" r="9"/>
+                        <circle cx="12" cy="12" r="4.5"/>
+                        <line x1="12" y1="1.5" x2="12" y2="5"/>
+                        <line x1="12" y1="19" x2="12" y2="22.5"/>
+                        <line x1="1.5" y1="12" x2="5" y2="12"/>
+                        <line x1="19" y1="12" x2="22.5" y2="12"/>
+                        <circle cx="12" cy="12" r="1" fill="currentColor"/>
                     </svg>
-                    <span>Start Scan</span>
+                    <span>Initiate Scan</span>
                     <span class="btn-loading" style="display: none;">
                         <svg class="spinner" width="20" height="20" viewBox="0 0 24 24">
                             <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"/>
@@ -78,6 +93,14 @@
                         </svg>
                         <span>Settings</span>
                     </button>
+                    <button class="btn btn-secondary" id="adminTabBtn" style="display: none;">
+                        <svg class="btn-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            <path d="M9 12l2 2 4-4"/>
+                            <path d="M9 12v8h6v-8"/>
+                        </svg>
+                        <span>Admin</span>
+                    </button>
                 </div>
             </section>
 
@@ -98,6 +121,11 @@
                     <button class="btn btn-secondary" id="emailReportBtn">Email Report</button>
                     <button class="btn btn-secondary" id="saveReportBtn">Save Report</button>
                 </div>
+            </section>
+
+            <!-- Admin Dashboard (shown for admins) -->
+            <section class="admin-dashboard-section" id="adminDashboardSection" style="display: none;">
+                <div id="admin-dashboard-container"></div>
             </section>
         </main>
 
@@ -170,6 +198,42 @@
                     <label class="setting-item">
                         <input type="checkbox" id="chkRegistry" checked>
                         <span>Registry Hardening</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkRdp" checked>
+                        <span>Remote Desktop (RDP)</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkSecureBoot" checked>
+                        <span>Secure Boot &amp; TPM</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkSmbHardening" checked>
+                        <span>SMB Hardening</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkWifi" checked>
+                        <span>Wi-Fi Security</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkAccountHardening" checked>
+                        <span>Account Hardening</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkSmartScreen" checked>
+                        <span>SmartScreen &amp; Advanced Protection</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkAutoRun" checked>
+                        <span>AutoRun &amp; AutoPlay</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkNtlm" checked>
+                        <span>NTLM &amp; Legacy Authentication</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkListeningPorts" checked>
+                        <span>Listening Ports Exposure</span>
                     </label>
                 </div>
             </div>

@@ -1,27 +1,142 @@
-// Security Scanner Frontend Application
+// Security Scanner Frontend Application with Authentication
 import { invoke } from '@tauri-apps/api/core';
 import { listen, emit } from '@tauri-apps/api/event';
+import { createLoginPage } from './pages/LoginPage.js';
+import { createAdminDashboard } from './pages/AdminDashboard.js';
+import { initAuth, subscribe, getAuthState, logout } from './lib/AuthContext.js';
+import { saveScan, getMyScans } from './lib/supabase.js';
 
 class SecurityScannerApp {
     constructor() {
         this.scanInProgress = false;
         this.currentScanResult = null;
         this.logFile = null;
+        this.adminDashboard = null;
+        this.unsubscribeAuth = null;
         this.init();
     }
 
     async init() {
         this.log('init() started');
-        await this.loadVersion();
-        this.log('loadVersion done');
-        await this.loadConfig();
-        this.log('loadConfig done');
-        this.setScanButtonState(true); // Enable scan button after config loads
-        this.log('setScanButtonState(true) called');
-        await this.loadLastScan();
-        this.bindEvents();
-        this.checkForUpdatesOnStartup();
+
+        // Tauri IPC is only available inside the Tauri window, not in a plain browser
+        if (!window.__TAURI_INTERNALS__) {
+            const banner = document.createElement('div');
+            banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#b45309;color:#fff;padding:10px 16px;font-size:13px;text-align:center;';
+            banner.textContent = 'Running in a browser — backend (Tauri) features are disabled. Open the app from the Security Scanner window.';
+            document.body.appendChild(banner);
+        }
+
+        // Initialize authentication
+        await initAuth();
+        this.unsubscribeAuth = subscribe((state) => this.onAuthStateChange(state));
+
+        // Initial check
+        const authState = getAuthState();
+        this.onAuthStateChange(authState);
+
         this.log('init() complete');
+    }
+
+    onAuthStateChange(state) {
+        const { isAuthenticated, isAdmin, user, profile } = state;
+
+        const logoutBtn = document.getElementById('logoutBtn');
+        const userEmailEl = document.getElementById('userEmail');
+        if (logoutBtn) logoutBtn.style.display = isAuthenticated ? 'inline-flex' : 'none';
+        if (userEmailEl) {
+            userEmailEl.textContent = user?.email || '';
+            userEmailEl.style.display = isAuthenticated && user?.email ? 'inline' : 'none';
+        }
+
+        if (isAuthenticated) {
+            this.showMainApp();
+            if (isAdmin) {
+                this.showAdminTab();
+            } else {
+                this.hideAdminTab();
+            }
+            this.loadUserConfig();
+            this.loadLastScan();
+        } else {
+            this.showLoginPage();
+        }
+    }
+
+    showLoginPage() {
+        // Hide main app
+        document.querySelector('.app').style.display = 'none';
+
+        // Remove existing login page if any
+        const existingLogin = document.getElementById('login-page');
+        if (existingLogin) existingLogin.remove();
+
+        // Create and show login page
+        const loginPage = createLoginPage(() => {
+            // onLoginSuccess callback - auth state change will trigger onAuthStateChange
+        });
+        document.body.appendChild(loginPage);
+    }
+
+    showMainApp() {
+        // Remove login page if exists
+        const existingLogin = document.getElementById('login-page');
+        if (existingLogin) existingLogin.remove();
+
+        // Show main app
+        document.querySelector('.app').style.display = 'flex';
+
+        // Initialize main app components if not already done
+        if (!this.initialized) {
+            this.initializeMainApp();
+        }
+    }
+
+    initializeMainApp() {
+        this.initialized = true;
+        this.loadVersion();
+        this.bindEvents();
+        this.bindLogout();
+        this.checkForUpdatesOnStartup();
+    }
+
+    showAdminTab() {
+        const adminTab = document.getElementById('adminTabBtn');
+        if (adminTab) adminTab.style.display = 'inline-flex';
+
+        // Create admin dashboard if not exists
+        if (!this.adminDashboard) {
+            const adminContainer = document.getElementById('admin-dashboard-container');
+            if (adminContainer) {
+                this.adminDashboard = createAdminDashboard(() => logout());
+                adminContainer.appendChild(this.adminDashboard.container);
+            }
+        }
+    }
+
+    hideAdminTab() {
+        const adminTab = document.getElementById('adminTabBtn');
+        if (adminTab) adminTab.style.display = 'none';
+
+        // Hide admin dashboard content
+        const adminContent = document.getElementById('tab-admin');
+        if (adminContent) adminContent.classList.remove('active');
+        const adminTabBtn = document.querySelector('[data-tab="admin"]');
+        if (adminTabBtn) adminTabBtn.classList.remove('active');
+    }
+
+    bindLogout() {
+        const logoutBtn = document.getElementById('logoutBtn');
+        if (logoutBtn && !logoutBtn.dataset.bound) {
+            logoutBtn.dataset.bound = '1';
+            logoutBtn.addEventListener('click', async () => {
+                try {
+                    await logout();
+                } catch (err) {
+                    console.error('Logout failed:', err);
+                }
+            });
+        }
     }
 
     log(msg) {
@@ -41,12 +156,15 @@ class SecurityScannerApp {
         }
     }
 
-    async loadConfig() {
+    async loadUserConfig() {
         try {
             const config = await invoke('get_config');
+            this.loadedConfig = config;
             this.applyConfigToUI(config);
+            this.setScanButtonState(true);
         } catch (e) {
             console.error('Failed to load config:', e);
+            this.setScanButtonState(true);
         }
     }
 
@@ -62,15 +180,27 @@ class SecurityScannerApp {
         document.getElementById('chkAudit').checked = config.scan.check_audit;
         document.getElementById('chkPasswords').checked = config.scan.check_passwords;
         document.getElementById('chkRegistry').checked = config.scan.check_registry;
+        document.getElementById('chkRdp').checked = config.scan.check_rdp;
+        document.getElementById('chkSecureBoot').checked = config.scan.check_secureboot;
+        document.getElementById('chkSmbHardening').checked = config.scan.check_smb_hardening;
+        document.getElementById('chkWifi').checked = config.scan.check_wifi;
+        document.getElementById('chkAccountHardening').checked = config.scan.check_account_hardening ?? true;
+        document.getElementById('chkSmartScreen').checked = config.scan.check_smartscreen ?? true;
+        document.getElementById('chkAutoRun').checked = config.scan.check_autorun ?? true;
+        document.getElementById('chkNtlm').checked = config.scan.check_ntlm ?? true;
+        document.getElementById('chkListeningPorts').checked = config.scan.check_listening_ports ?? true;
 
         // Email config
         document.getElementById('chkEmailEnabled').checked = config.email.enabled;
         document.getElementById('txtSmtpServer').value = config.email.smtp_server;
         document.getElementById('txtSmtpPort').value = config.email.smtp_port;
-        document.getElementById('txtEmailUser').value = config.email.username;
+        // Prefill from the logged-in Supabase account when not configured yet
+        const authUser = getAuthState().user;
+        const accountEmail = authUser?.email || '';
+        document.getElementById('txtEmailUser').value = config.email.username || accountEmail;
         document.getElementById('txtEmailPass').value = config.email.password;
-        document.getElementById('txtEmailFrom').value = config.email.from;
-        document.getElementById('txtEmailTo').value = config.email.to.join(', ');
+        document.getElementById('txtEmailFrom').value = config.email.from || (accountEmail ? `Security Scanner <${accountEmail}>` : '');
+        document.getElementById('txtEmailTo').value = (config.email.to || []).join(', ') || accountEmail;
         document.getElementById('chkEmailTls').checked = config.email.use_tls;
 
         // Updater config
@@ -82,11 +212,10 @@ class SecurityScannerApp {
 
     async loadLastScan() {
         try {
-            const history = await invoke('get_scan_history');
+            const history = this.mapScans(await getMyScans());
             if (history.length > 0) {
-                const last = history[0];
                 document.getElementById('lastScan').style.display = 'flex';
-                document.getElementById('lastScanTime').textContent = last.timestamp;
+                document.getElementById('lastScanTime').textContent = history[0].timestamp;
                 this.renderHistory(history);
             }
         } catch (e) {
@@ -94,8 +223,20 @@ class SecurityScannerApp {
         }
     }
 
+    // Normalize Supabase scan records for the history UI
+    mapScans(scans) {
+        return (scans || []).map(s => ({
+            timestamp: s.created_at ? new Date(s.created_at).toLocaleString() : '',
+            duration_ms: s.duration_ms,
+            computer_name: s.computer_name,
+            summary: s.summary || { passed: 0, failed: 0, warnings: 0 },
+            score: s.summary ? (s.summary.score ?? null) : null,
+        }));
+    }
+
     bindEvents() {
         console.log('bindEvents() called');
+
         // Scan button
         document.getElementById('scanBtn').addEventListener('click', () => {
             console.log('scanBtn clicked!');
@@ -105,11 +246,26 @@ class SecurityScannerApp {
         // Update button
         document.getElementById('updateBtn').addEventListener('click', () => this.checkUpdates());
 
-        // History button
-        document.getElementById('historyBtn').addEventListener('click', () => this.showModal('historyModal'));
+        // History button — load per-user history from Supabase
+        document.getElementById('historyBtn').addEventListener('click', async () => {
+            this.showModal('historyModal');
+            const container = document.getElementById('historyList');
+            container.innerHTML = '<div class="empty-state">Loading…</div>';
+            try {
+                this.renderHistory(this.mapScans(await getMyScans()));
+            } catch (e) {
+                container.innerHTML = `<div class="empty-state">Failed to load history: ${e.message || e}</div>`;
+            }
+        });
 
         // Settings button
         document.getElementById('settingsBtn').addEventListener('click', () => this.showModal('settingsModal'));
+
+        // Admin tab button
+        const adminTabBtn = document.getElementById('adminTabBtn');
+        if (adminTabBtn) {
+            adminTabBtn.addEventListener('click', () => this.switchTab('admin'));
+        }
 
         // Modal close buttons
         document.querySelectorAll('.modal-close').forEach(btn => {
@@ -176,7 +332,7 @@ class SecurityScannerApp {
         document.querySelectorAll('.modal').forEach(m => m.classList.remove('visible'));
     }
 
-    setScanButtonState(enabled, text = 'Start Scan') {
+    setScanButtonState(enabled, text = 'Initiate Scan') {
         console.log('setScanButtonState called with enabled=', enabled);
         const btn = document.getElementById('scanBtn');
         console.log('scanBtn element:', btn);
@@ -213,7 +369,7 @@ class SecurityScannerApp {
         if (this.scanInProgress) return;
 
         this.scanInProgress = true;
-        this.setScanButtonState(false, 'Scanning...');
+        this.setScanButtonState(false, 'Scanning…');
         this.updateStatusIndicator('scanning', 'Scanning...');
 
         // Show progress section
@@ -223,7 +379,7 @@ class SecurityScannerApp {
         document.getElementById('progressText').textContent = 'Initializing scan...';
         document.getElementById('progressDetails').textContent = '';
 
-        // Simulate progress updates (since we can't get real-time progress from Rust easily)
+        // Simulate progress updates
         const progressSteps = [
             { pct: 10, text: 'Checking Windows Updates...' },
             { pct: 20, text: 'Checking BitLocker...' },
@@ -234,7 +390,16 @@ class SecurityScannerApp {
             { pct: 70, text: 'Checking Services...' },
             { pct: 80, text: 'Checking Audit Policy...' },
             { pct: 90, text: 'Checking Password Policy...' },
-            { pct: 95, text: 'Checking Registry Hardening...' },
+            { pct: 92, text: 'Checking Registry Hardening...' },
+            { pct: 94, text: 'Checking RDP Exposure...' },
+            { pct: 96, text: 'Checking Secure Boot & TPM...' },
+            { pct: 97, text: 'Checking SMB Hardening...' },
+            { pct: 98, text: 'Checking Wi-Fi Security...' },
+            { pct: 99, text: 'Checking Account Hardening...' },
+            { pct: 99.2, text: 'Checking SmartScreen...' },
+            { pct: 99.4, text: 'Checking AutoRun & AutoPlay...' },
+            { pct: 99.6, text: 'Checking NTLM authentication...' },
+            { pct: 99.8, text: 'Checking listening ports...' },
             { pct: 100, text: 'Finalizing results...' },
         ];
 
@@ -263,6 +428,9 @@ class SecurityScannerApp {
                 this.displayResults(result);
                 this.updateStatusPanel(result);
                 this.loadLastScan();
+
+                // Save scan to Supabase if authenticated
+                this.saveScanToCloud(result);
             }, 500);
 
             // Determine overall status
@@ -285,13 +453,54 @@ class SecurityScannerApp {
             this.showError('Scan failed: ' + error);
         } finally {
             this.scanInProgress = false;
-            this.setScanButtonState(true, 'Start Scan');
+            this.setScanButtonState(true, 'Initiate Scan');
         }
+    }
+
+    async saveScanToCloud(result) {
+        try {
+            const authState = getAuthState();
+            if (authState.session?.access_token && authState.user) {
+                await saveScan({
+                    user_id: authState.user.id,
+                    computer_name: result.computer_name,
+                    user_name: result.user_name,
+                    tool_version: result.tool_version,
+                    duration_ms: result.duration_ms,
+                    summary: result.summary,
+                    checks: result.checks,
+                });
+                console.log('Scan saved to cloud');
+                this.loadLastScan();
+            }
+        } catch (err) {
+            console.error('Failed to save scan to cloud:', err);
+        }
+    }
+
+    scoreInfo(score) {
+        if (score >= 90) return { label: 'Excellent', cls: 'excellent' };
+        if (score >= 75) return { label: 'Good', cls: 'good' };
+        if (score >= 50) return { label: 'Fair', cls: 'fair' };
+        if (score >= 30) return { label: 'At Risk', cls: 'risk' };
+        return { label: 'Critical', cls: 'critical' };
     }
 
     displayResults(result) {
         const container = document.getElementById('summaryCards');
+        const score = result.summary.score ?? 0;
+        const scoreInfo = this.scoreInfo(score);
         container.innerHTML = `
+            <div class="score-banner ${scoreInfo.cls}">
+                <div class="score-ring">
+                    <span class="score-number">${score}</span>
+                    <span class="score-of">/100</span>
+                </div>
+                <div class="score-meta">
+                    <span class="score-title">SECURITY SCORE</span>
+                    <span class="score-verdict ${scoreInfo.cls}">${scoreInfo.label}</span>
+                </div>
+            </div>
             <div class="summary-card total"><span class="summary-value">${result.summary.total}</span><span class="summary-label">Total</span></div>
             <div class="summary-card passed"><span class="summary-value">${result.summary.passed}</span><span class="summary-label">Passed</span></div>
             <div class="summary-card failed"><span class="summary-value">${result.summary.failed}</span><span class="summary-label">Failed</span></div>
@@ -309,16 +518,6 @@ class SecurityScannerApp {
         const grid = document.getElementById('statusGrid');
         grid.innerHTML = '';
 
-        // Group by status
-        const groups = {
-            failed: result.checks.filter(c => c.status === 'failed'),
-            warning: result.checks.filter(c => c.status === 'warning'),
-            passed: result.checks.filter(c => c.status === 'passed'),
-            error: result.checks.filter(c => c.status === 'error'),
-            skipped: result.checks.filter(c => c.status === 'skipped'),
-        };
-
-        // Show summary items
         const items = [
             { label: 'Critical', value: result.summary.critical, class: 'critical' },
             { label: 'High', value: result.summary.high, class: 'high' },
@@ -345,11 +544,21 @@ class SecurityScannerApp {
             return;
         }
 
-        container.innerHTML = history.map(item => `
+        container.innerHTML = history.map((item, i) => {
+            const prev = history[i + 1];
+            let trend = '';
+            if (item.score != null && prev && prev.score != null) {
+                const d = item.score - prev.score;
+                if (d > 0) trend = ` <span class="history-trend up">▲${d}</span>`;
+                else if (d < 0) trend = ` <span class="history-trend down">▼${-d}</span>`;
+                else trend = ` <span class="history-trend flat">=</span>`;
+            }
+            const badge = item.score != null ? `<span class="history-score">${item.score}/100</span>` : '';
+            return `
             <div class="history-item">
                 <div class="history-item-header">
-                    <span class="history-item-date">${item.timestamp}</span>
-                    <span class="history-item-duration">${item.duration_ms}ms</span>
+                    <span class="history-item-date">${item.timestamp}${item.computer_name ? ' · ' + item.computer_name : ''} ${badge}${trend}</span>
+                    <span class="history-item-duration">${(item.duration_ms / 1000).toFixed(1)}s</span>
                 </div>
                 <div class="history-item-summary">
                     <span class="history-summary-item passed">✅ ${item.summary.passed}</span>
@@ -357,7 +566,7 @@ class SecurityScannerApp {
                     <span class="history-summary-item warning">⚠️ ${item.summary.warnings}</span>
                 </div>
             </div>
-        `).join('');
+        `; }).join('');
     }
 
     async checkUpdates(showModalIfNone = false) {
@@ -389,13 +598,14 @@ class SecurityScannerApp {
         } catch (error) {
             this.showError('Update failed: ' + error);
         } finally {
-            this.setScanButtonState(true, 'Start Scan');
+            this.setScanButtonState(true, 'Initiate Scan');
             this.updateStatusIndicator('ready', 'Ready');
         }
     }
 
     async saveSettings() {
         const config = {
+            supabase: this.loadedConfig?.supabase ?? { url: '', anon_key: '' },
             email: {
                 enabled: document.getElementById('chkEmailEnabled').checked,
                 smtp_server: document.getElementById('txtSmtpServer').value,
@@ -417,6 +627,15 @@ class SecurityScannerApp {
                 check_audit: document.getElementById('chkAudit').checked,
                 check_passwords: document.getElementById('chkPasswords').checked,
                 check_registry: document.getElementById('chkRegistry').checked,
+                check_rdp: document.getElementById('chkRdp').checked,
+                check_secureboot: document.getElementById('chkSecureBoot').checked,
+                check_smb_hardening: document.getElementById('chkSmbHardening').checked,
+                check_wifi: document.getElementById('chkWifi').checked,
+                check_account_hardening: document.getElementById('chkAccountHardening').checked,
+                check_smartscreen: document.getElementById('chkSmartScreen').checked,
+                check_autorun: document.getElementById('chkAutoRun').checked,
+                check_ntlm: document.getElementById('chkNtlm').checked,
+                check_listening_ports: document.getElementById('chkListeningPorts').checked,
             },
             updater: {
                 github_repo: document.getElementById('txtGithubRepo').value,
@@ -441,7 +660,6 @@ class SecurityScannerApp {
         btn.disabled = true;
         btn.textContent = 'Sending...';
 
-        // Create a dummy scan result for test email
         const testResult = {
             timestamp: new Date().toISOString().replace('T', ' ').substring(0, 19),
             computer_name: 'Test Computer',
@@ -451,12 +669,10 @@ class SecurityScannerApp {
             checks: [
                 { id: 'test', name: 'Test Check', description: 'Test', severity: 'info', status: 'passed', details: 'This is a test email from Security Scanner', remediation: null }
             ],
-            summary: { total: 1, passed: 1, failed: 0, warnings: 0, critical: 0, high: 0, medium: 0, low: 0 }
+            summary: { total: 1, passed: 1, failed: 0, warnings: 0, critical: 0, high: 0, medium: 0, low: 0, score: 100 }
         };
 
         try {
-            // We need to invoke a test email function - for now just show success
-            // In production, you'd add a test_email command to the backend
             this.showError('Test email feature requires backend implementation. Check console for config.');
             console.log('Test email config:', {
                 to: document.getElementById('txtEmailTo').value,
@@ -474,9 +690,6 @@ class SecurityScannerApp {
     async viewReport() {
         if (!this.currentScanResult) return;
 
-        // Generate HTML report in iframe
-        // const { generate_report } = await import('./reporter/template.js');
-        // Since we can't import, we'll create a simple report view
         const html = this.generateReportHTML(this.currentScanResult);
         const iframe = document.getElementById('reportFrame');
         iframe.srcdoc = html;
@@ -484,7 +697,6 @@ class SecurityScannerApp {
     }
 
     generateReportHTML(scan) {
-        // Simplified version - in production use the Rust template
         let checksHtml = '';
         for (const check of scan.checks) {
             const statusClass = check.status;
@@ -531,6 +743,7 @@ class SecurityScannerApp {
         .summary-card.passed { border-color: #22c55e; }
         .summary-card.failed { border-color: #ef4444; }
         .summary-card.warning { border-color: #f59e0b; }
+        .summary-card.score { border-color: #8b5cf6; }
         .summary-value { font-size: 24px; font-weight: 700; display: block; }
         .summary-label { font-size: 10px; color: #64748b; text-transform: uppercase; }
     </style>
@@ -541,6 +754,7 @@ class SecurityScannerApp {
         <div>Computer: ${scan.computer_name} | User: ${scan.user_name} | ${scan.timestamp} | v${scan.tool_version}</div>
     </div>
     <div class="summary">
+        <div class="summary-card score"><span class="summary-value">${scan.summary.score ?? '—'}</span><span class="summary-label">Security Score</span></div>
         <div class="summary-card total"><span class="summary-value">${scan.summary.total}</span><span class="summary-label">Total</span></div>
         <div class="summary-card passed"><span class="summary-value">${scan.summary.passed}</span><span class="summary-label">Passed</span></div>
         <div class="summary-card failed"><span class="summary-value">${scan.summary.failed}</span><span class="summary-label">Failed</span></div>
@@ -556,9 +770,9 @@ class SecurityScannerApp {
         if (!this.currentScanResult) return;
 
         try {
-            // This would call a backend function to send email
-            // For now, show that it would be sent
-            this.showError('Email report feature requires backend implementation. Report would be sent to configured recipients.');
+            await invoke('email_report', { scanResult: this.currentScanResult });
+            const to = document.getElementById('txtEmailTo')?.value || 'configured recipients';
+            this.showError(`Report sent to ${to}`);
         } catch (error) {
             this.showError('Failed to send email: ' + error);
         }
@@ -568,8 +782,8 @@ class SecurityScannerApp {
         if (!this.currentScanResult) return;
 
         try {
-            // This would call a backend function to save report
-            this.showError('Save report feature requires backend implementation. Report would be saved to disk.');
+            const path = await invoke('save_report', { scanResult: this.currentScanResult });
+            this.showError(`Report saved to ${path}`);
         } catch (error) {
             this.showError('Failed to save report: ' + error);
         }
@@ -587,7 +801,6 @@ class SecurityScannerApp {
     }
 
     showError(message) {
-        // Simple toast notification
         const toast = document.createElement('div');
         toast.style.cssText = `
             position: fixed; bottom: 20px; right: 20px; z-index: 1000;
@@ -605,11 +818,11 @@ class SecurityScannerApp {
     }
 }
 
-// Add toast animations
 const style = document.createElement('style');
 style.textContent = `
 @keyframes slideIn { from { opacity: 0; transform: translateX(100px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes slideOut { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(100px); } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 `;
 document.head.appendChild(style);
 

@@ -13,10 +13,10 @@
     "windows": [
       {
         "title": "Security Scanner",
-        "width": 520,
-        "height": 680,
-        "minWidth": 480,
-        "minHeight": 600,
+        "width": 700,
+        "height": 900,
+        "minWidth": 620,
+        "minHeight": 720,
         "resizable": true,
         "fullscreen": false,
         "center": true,
@@ -27,7 +27,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+      "csp": "default-src 'self' data: https://exihlguqhxdnegbbnmww.supabase.co; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://exihlguqhxdnegbbnmww.supabase.co wss://exihlguqhxdnegbbnmww.supabase.co;"
     }
   },
   "bundle": {

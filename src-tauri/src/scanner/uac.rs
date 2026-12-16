@@ -1,4 +1,3 @@
-use crate::error::Result;
 use crate::types::{CheckResult, CheckStatus, Severity};
 use crate::scanner::get_registry_dword;
 

@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanResult {
@@ -53,6 +52,9 @@ pub struct ScanSummary {
     pub high: usize,
     pub medium: usize,
     pub low: usize,
+    /// Security score 0–100 (weighted deduction per failed/warning check)
+    #[serde(default)]
+    pub score: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,20 +88,5 @@ impl ScanHistoryEntry {
         let content = tokio::fs::read_to_string(&path).await?;
         let entries: Vec<Self> = serde_json::from_str(&content)?;
         Ok(entries)
-    }
-
-    pub async fn save_entry(&self) -> anyhow::Result<()> {
-        let mut entries = Self::load_all().await?;
-        entries.insert(0, self.clone());
-        entries.truncate(50);
-
-        let path = dirs::data_dir()
-            .unwrap_or_else(|| std::env::temp_dir())
-            .join("security-scanner")
-            .join("history.json");
-
-        tokio::fs::create_dir_all(path.parent().unwrap()).await?;
-        tokio::fs::write(&path, serde_json::to_string_pretty(&entries)?).await?;
-        Ok(())
     }
 }

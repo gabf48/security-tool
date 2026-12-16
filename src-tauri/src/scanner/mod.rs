@@ -8,6 +8,15 @@ pub mod services;
 pub mod audit;
 pub mod passwords;
 pub mod registry;
+pub mod rdp;
+pub mod secureboot;
+pub mod smb_hardening;
+pub mod wifi;
+pub mod account_hardening;
+pub mod smartscreen;
+pub mod autorun;
+pub mod ntlm;
+pub mod ports;
 
 use crate::config::ScanConfig;
 use crate::error::Result;
@@ -15,7 +24,6 @@ use crate::types::{CheckResult, CheckStatus, ScanResult, ScanSummary, Severity};
 use chrono::Local;
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct Scanner {
@@ -66,6 +74,33 @@ impl Scanner {
         if config.check_registry {
             handles.push(tokio::spawn(registry::check()));
         }
+        if config.check_rdp {
+            handles.push(tokio::spawn(rdp::check()));
+        }
+        if config.check_secureboot {
+            handles.push(tokio::spawn(secureboot::check()));
+        }
+        if config.check_smb_hardening {
+            handles.push(tokio::spawn(smb_hardening::check()));
+        }
+        if config.check_wifi {
+            handles.push(tokio::spawn(wifi::check()));
+        }
+        if config.check_account_hardening {
+            handles.push(tokio::spawn(account_hardening::check()));
+        }
+        if config.check_smartscreen {
+            handles.push(tokio::spawn(smartscreen::check()));
+        }
+        if config.check_autorun {
+            handles.push(tokio::spawn(autorun::check()));
+        }
+        if config.check_ntlm {
+            handles.push(tokio::spawn(ntlm::check()));
+        }
+        if config.check_listening_ports {
+            handles.push(tokio::spawn(ports::check()));
+        }
 
         // Wait for all checks to complete
         for handle in handles {
@@ -107,6 +142,7 @@ impl Scanner {
             high: 0,
             medium: 0,
             low: 0,
+            score: 100,
         };
 
         for check in checks {
@@ -124,6 +160,27 @@ impl Scanner {
                 Severity::Low => summary.low += 1,
                 _ => {}
             }
+
+            // Weighted score deduction: severity drives the penalty weight
+            let penalty = match check.status {
+                CheckStatus::Failed => match check.severity {
+                    Severity::Critical => 16,
+                    Severity::High => 10,
+                    Severity::Medium => 6,
+                    Severity::Low => 3,
+                    Severity::Info => 1,
+                },
+                CheckStatus::Warning => match check.severity {
+                    Severity::Critical => 6,
+                    Severity::High => 4,
+                    Severity::Medium => 2,
+                    Severity::Low => 1,
+                    Severity::Info => 0,
+                },
+                CheckStatus::Error => 2,
+                _ => 0,
+            };
+            summary.score = summary.score.saturating_sub(penalty);
         }
 
         summary
@@ -144,35 +201,6 @@ pub async fn run_powershell(script: &str) -> Result<String> {
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-pub fn run_powershell_sync(script: &str) -> Result<String> {
-    let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-        .map_err(|e| crate::error::ScannerError::PowerShellError(e.to_string()))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(crate::error::ScannerError::PowerShellError(stderr.to_string()));
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-pub fn get_registry_value(path: &str, name: &str) -> Result<Option<String>> {
-    use winreg::enums::*;
-    use winreg::RegKey;
-
-    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let key = hklm.open_subkey(path);
-    match key {
-        Ok(key) => {
-            let value: std::result::Result<String, _> = key.get_value(name);
-            Ok(value.ok())
-        }
-        Err(_) => Ok(None),
-    }
 }
 
 pub fn get_registry_dword(path: &str, name: &str) -> Result<Option<u32>> {

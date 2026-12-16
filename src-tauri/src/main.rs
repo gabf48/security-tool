@@ -4,6 +4,7 @@ mod scanner;
 mod reporter;
 mod types;
 mod updater;
+mod supabase;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -13,6 +14,7 @@ use tauri_plugin_notification::NotificationExt;
 use config::AppConfig;
 use scanner::Scanner;
 use reporter::Reporter;
+use supabase::SupabaseClient;
 use types::{ScanResult, UpdateInfo, ScanHistoryEntry};
 use updater::Updater;
 
@@ -22,6 +24,7 @@ pub struct AppState {
     pub scanner: Scanner,
     pub reporter: Reporter,
     pub updater: Updater,
+    pub supabase: SupabaseClient,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -39,16 +42,19 @@ pub fn run() {
             let scan_config = config.scan.clone();
             let email_config = config.email.clone();
             let updater_config = config.updater.clone();
+            let supabase_config = config.supabase.clone();
 
             let scanner = Scanner::new(Arc::new(Mutex::new(scan_config)));
             let reporter = Reporter::new(email_config);
             let updater = Updater::new(updater_config);
+            let supabase = SupabaseClient::new(supabase_config.url, supabase_config.anon_key);
 
             let state = AppState {
                 config: Arc::new(Mutex::new(config)),
                 scanner,
                 reporter,
                 updater,
+                supabase,
             };
 
             app.manage(state);
@@ -66,13 +72,26 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::start_scan,
+            commands::email_report,
+            commands::save_report,
             commands::check_updates,
             commands::install_update,
             commands::get_config,
             commands::save_config,
             commands::get_scan_history,
             commands::open_log_file,
-            commands::get_version
+            commands::get_version,
+            // Auth
+            commands::auth_sign_in,
+            commands::auth_sign_up,
+            commands::auth_get_user,
+            commands::auth_get_profile,
+            // Scans
+            commands::scan_save,
+            commands::scan_get_my,
+            commands::scan_get_all,
+            // Admin
+            commands::admin_get_users,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -97,7 +116,36 @@ mod commands {
 
     #[tauri::command]
     pub async fn start_scan(state: State<'_, AppState>) -> Result<ScanResult, String> {
-        state.scanner.run_full_scan().await.map_err(|e| e.to_string())
+        let result = state.scanner.run_full_scan().await.map_err(|e| e.to_string())?;
+
+        // Auto-send email report after scan if enabled in config
+        let email_enabled = { state.config.lock().await.email.enabled };
+        if email_enabled {
+            let reporter = state.reporter.clone();
+            let scan_for_email = result.clone();
+            tauri::async_runtime::spawn(async move {
+                match reporter.send_report(&scan_for_email).await {
+                    Ok(_) => tracing::info!("Email report sent automatically after scan"),
+                    Err(e) => tracing::warn!("Auto email report failed: {}", e),
+                }
+            });
+        }
+
+        Ok(result)
+    }
+
+    #[tauri::command]
+    pub async fn email_report(scan_result: ScanResult, state: State<'_, AppState>) -> Result<(), String> {
+        state.reporter.send_report(&scan_result).await.map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub async fn save_report(scan_result: ScanResult, state: State<'_, AppState>) -> Result<String, String> {
+        state.reporter
+            .save_report(&scan_result)
+            .await
+            .map(|p| p.to_string_lossy().to_string())
+            .map_err(|e| e.to_string())
     }
 
     #[tauri::command]
@@ -137,6 +185,52 @@ mod commands {
     #[tauri::command]
     pub fn get_version() -> String {
         env!("CARGO_PKG_VERSION").to_string()
+    }
+
+    // ===== AUTH COMMANDS =====
+    #[tauri::command]
+    pub async fn auth_sign_in(email: String, password: String, state: State<'_, AppState>) -> std::result::Result<supabase::AuthResponse, String> {
+        state.supabase.sign_in(&email, &password).await.map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub async fn auth_sign_up(email: String, password: String, state: State<'_, AppState>) -> std::result::Result<supabase::AuthResponse, String> {
+        state.supabase.sign_up(&email, &password).await.map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub async fn auth_get_user(access_token: String, state: State<'_, AppState>) -> std::result::Result<supabase::User, String> {
+        state.supabase.get_user(&access_token).await.map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub async fn auth_get_profile(access_token: String, state: State<'_, AppState>) -> std::result::Result<supabase::Profile, String> {
+        let user = state.supabase.get_user(&access_token).await.map_err(|e| e.to_string())?;
+        state.supabase.get_profile(&access_token, &user.id).await.map_err(|e| e.to_string())
+    }
+
+    // ===== SCAN COMMANDS =====
+    #[tauri::command]
+    pub async fn scan_save(access_token: String, scan: ScanResult, state: State<'_, AppState>) -> std::result::Result<String, String> {
+        let user = state.supabase.get_user(&access_token).await.map_err(|e| e.to_string())?;
+        state.supabase.save_scan(&access_token, &scan, &user.id).await.map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub async fn scan_get_my(access_token: String, state: State<'_, AppState>) -> std::result::Result<Vec<supabase::ScanRecord>, String> {
+        let user = state.supabase.get_user(&access_token).await.map_err(|e| e.to_string())?;
+        state.supabase.get_my_scans(&access_token, &user.id).await.map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub async fn scan_get_all(access_token: String, state: State<'_, AppState>) -> std::result::Result<Vec<supabase::ScanRecord>, String> {
+        // Admin check is done via RLS policy in Supabase
+        state.supabase.get_all_scans(&access_token).await.map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub async fn admin_get_users(access_token: String, state: State<'_, AppState>) -> std::result::Result<Vec<supabase::UserProfile>, String> {
+        state.supabase.get_all_users(&access_token).await.map_err(|e| e.to_string())
     }
 }
 

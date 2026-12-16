@@ -24,11 +24,21 @@ impl Reporter {
             return Ok(());
         }
 
+        if self.config.to.is_empty() {
+            tracing::warn!("Email reporting enabled but no recipients configured — skipping send");
+            return Ok(());
+        }
+
         let (html_body, text_body) = generate_report(scan_result);
 
-        let email = Message::builder()
-            .from(self.config.from.parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?)
-            .to(self.config.to[0].parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?)
+        let mut builder = Message::builder()
+            .from(self.config.from.parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?);
+
+        for addr in &self.config.to {
+            builder = builder.to(addr.parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?);
+        }
+
+        let email = builder
             .subject(format!(
                 "[Security Scan] {} - {} Issue(s) Found - {}",
                 scan_result.computer_name,
@@ -55,8 +65,17 @@ impl Reporter {
             self.config.password.clone()
         );
 
-        let mailer = if self.config.use_tls {
+        let mailer = if self.config.use_tls && self.config.smtp_port == 465 {
+            // Implicit TLS (SMTPS) — TLS from the first byte
             SmtpTransport::relay(&self.config.smtp_server)
+                .map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?
+                .port(self.config.smtp_port)
+                .credentials(creds)
+                .timeout(Some(Duration::from_secs(30)))
+                .build()
+        } else if self.config.use_tls {
+            // STARTTLS upgrade on the submission port (587)
+            SmtpTransport::starttls_relay(&self.config.smtp_server)
                 .map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?
                 .port(self.config.smtp_port)
                 .credentials(creds)

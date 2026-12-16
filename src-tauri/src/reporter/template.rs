@@ -1,4 +1,4 @@
-use crate::types::{CheckResult, CheckStatus, ScanResult, Severity};
+use crate::types::{CheckStatus, ScanResult, Severity};
 
 pub fn generate_report(scan: &ScanResult) -> (String, String) {
     let html = generate_html_report(scan);
@@ -49,6 +49,7 @@ fn generate_html_report(scan: &ScanResult) -> String {
 
     let summary_cards = format!(r#"
         <div class="summary-grid">
+            <div class="summary-card score"><span class="summary-value">{}</span><span class="summary-label">Security Score</span></div>
             <div class="summary-card total"><span class="summary-value">{}</span><span class="summary-label">Total Checks</span></div>
             <div class="summary-card passed"><span class="summary-value">{}</span><span class="summary-label">Passed</span></div>
             <div class="summary-card failed"><span class="summary-value">{}</span><span class="summary-label">Failed</span></div>
@@ -59,6 +60,7 @@ fn generate_html_report(scan: &ScanResult) -> String {
             <div class="summary-card low"><span class="summary-value">{}</span><span class="summary-label">Low</span></div>
         </div>
     "#,
+        scan.summary.score,
         scan.summary.total,
         scan.summary.passed,
         scan.summary.failed,
@@ -85,6 +87,7 @@ fn generate_html_report(scan: &ScanResult) -> String {
         .content {{ padding: 30px; }}
         .summary-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 15px; margin-bottom: 30px; }}
         .summary-card {{ background: #f8fafc; border-radius: 8px; padding: 20px; text-align: center; border-left: 4px solid #3b82f6; }}
+        .summary-card.score {{ border-color: #8b5cf6; }}
         .summary-card.total {{ border-color: #64748b; }}
         .summary-card.passed {{ border-color: #22c55e; }}
         .summary-card.failed {{ border-color: #ef4444; }}
@@ -165,6 +168,7 @@ fn generate_text_report(scan: &ScanResult) -> String {
 ║ Duration:    {}ms                                                  ║
 ╠════════════════════════════════════════════════════════════════════╣
 ║ SUMMARY: {} Issues Found ({} Critical, {} High, {} Medium)         ║
+║ SECURITY SCORE: {} / 100                                           ║
 ╠════════════════════════════════════════════════════════════════════╣
 "#,
         scan.computer_name,
@@ -175,7 +179,8 @@ fn generate_text_report(scan: &ScanResult) -> String {
         scan.summary.failed + scan.summary.warnings,
         scan.summary.critical,
         scan.summary.high,
-        scan.summary.medium
+        scan.summary.medium,
+        scan.summary.score
     ));
 
     for check in &scan.checks {

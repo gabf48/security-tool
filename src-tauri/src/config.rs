@@ -7,6 +7,23 @@ pub struct AppConfig {
     pub email: EmailConfig,
     pub scan: ScanConfig,
     pub updater: UpdaterConfig,
+    #[serde(default)]
+    pub supabase: SupabaseConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SupabaseConfig {
+    pub url: String,
+    pub anon_key: String,
+}
+
+impl Default for SupabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: "https://exihlguqhxdnegbbnmww.supabase.co".to_string(),
+            anon_key: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV4aWhsZ3VxaHhkbmVnYmJubXd3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzA5OTU5MzgsImV4cCI6MjA4NjU3MTkzOH0.Hwv-qsO9Y5lXAI7YweFFc1BWhJMICPe9ELib7aFrJY4".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +50,15 @@ pub struct ScanConfig {
     pub check_audit: bool,
     pub check_passwords: bool,
     pub check_registry: bool,
+    pub check_rdp: bool,
+    pub check_secureboot: bool,
+    pub check_smb_hardening: bool,
+    pub check_wifi: bool,
+    pub check_account_hardening: bool,
+    pub check_smartscreen: bool,
+    pub check_autorun: bool,
+    pub check_ntlm: bool,
+    pub check_listening_ports: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,13 +73,13 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             email: EmailConfig {
-                enabled: false,
+                enabled: true,
                 smtp_server: "smtp.gmail.com".to_string(),
                 smtp_port: 587,
                 username: "".to_string(),
                 password: "".to_string(),
                 from: "Security Scanner <noreply@localhost>".to_string(),
-                to: vec!["admin@localhost".to_string()],
+                to: vec![],
                 use_tls: true,
             },
             scan: ScanConfig {
@@ -67,6 +93,15 @@ impl Default for AppConfig {
                 check_audit: true,
                 check_passwords: true,
                 check_registry: true,
+                check_rdp: true,
+                check_secureboot: true,
+                check_smb_hardening: true,
+                check_wifi: true,
+                check_account_hardening: true,
+                check_smartscreen: true,
+                check_autorun: true,
+                check_ntlm: true,
+                check_listening_ports: true,
             },
             updater: UpdaterConfig {
                 github_repo: "yourorg/security-tool".to_string(),
@@ -74,6 +109,7 @@ impl Default for AppConfig {
                 auto_download: true,
                 auto_check_on_startup: true,
             },
+            supabase: SupabaseConfig::default(),
         }
     }
 }

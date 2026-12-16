@@ -1,4 +1,3 @@
-use crate::error::Result;
 use crate::types::{CheckResult, CheckStatus, Severity};
 use crate::scanner::run_powershell;
 
@@ -21,6 +20,7 @@ pub async fn check() -> CheckResult {
     match run_powershell(script).await {
         Ok(output) => {
             #[derive(serde::Deserialize)]
+            #[allow(dead_code, non_snake_case)]
             struct VolumeInfo {
                 Drive: String,
                 ProtectionStatus: String,

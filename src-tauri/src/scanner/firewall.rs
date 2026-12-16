@@ -1,4 +1,3 @@
-use crate::error::Result;
 use crate::types::{CheckResult, CheckStatus, Severity};
 use crate::scanner::run_powershell;
 
@@ -38,6 +37,7 @@ pub async fn check() -> CheckResult {
             }
 
             #[derive(serde::Deserialize)]
+            #[allow(dead_code, non_snake_case)]
             struct FirewallProfile {
                 Name: String,
                 Enabled: bool,
