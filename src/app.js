@@ -417,6 +417,7 @@ class SecurityScannerApp {
                 <span>Security alerts (90d): <strong>${fmt(counts.security_alerts_90d)}</strong></span>
                 <span>Verification codes (90d): <strong>${fmt(counts.verification_codes_90d)}</strong></span>
                 <span>Password-reset mail (90d): <strong>${fmt(counts.password_reset_mail_90d)}</strong></span>
+                <span>Data breaches: <strong class="${counts.breach_count > 0 ? 'breach-hit' : ''}">${fmt(counts.breach_count)}</strong></span>
             </div>
             <details class="gmail-checklist">
                 <summary>Manual checks (not available via API)</summary>

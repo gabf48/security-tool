@@ -14,6 +14,11 @@ const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const CLIENT_ID_FILE: &str = "gmail_config.json";
 const TOKEN_FILE: &str = "gmail_token.json";
 
+// XposedOrNot breach databases (free tier, no key; limits: 2 req/s, 25/h, 100/day per IP).
+// Only the connected account's email address is sent to this service.
+const XON_CHECK: &str = "https://api.xposedornot.com/v1/check-email/";
+const XON_ANALYTICS: &str = "https://api.xposedornot.com/v1/breach-analytics";
+
 fn data_dir() -> std::path::PathBuf {
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
@@ -351,7 +356,8 @@ pub struct GmailAuditReport {
 const MANUAL_CHECKLIST: &[&str] = &[
     "Verify 2-Step Verification is ON: myaccount.google.com/signinoptions/twosv",
     "Review recent security activity: myaccount.google.com/notifications (unfamiliar devices/locations)",
-    "Review app passwords & third-party access: myaccount.google.com/apppasswords",
+    "Review third-party apps/websites with account access: myaccount.google.com/permissions — the Gmail API cannot list these; revoke anything you don't recognize",
+    "Review app passwords: myaccount.google.com/apppasswords",
     "Check recovery email/phone are yours: myaccount.google.com/signinoptions/recovery",
 ];
 
@@ -374,6 +380,113 @@ fn as_array(v: &serde_json::Value, key: &str) -> Vec<serde_json::Value> {
         serde_json::Value::Object(_) if !v[key].is_null() => vec![v[key].clone()],
         _ => Vec::new(),
     }
+}
+
+// ─── Breach database check (XposedOrNot) ─────────────────────────────────────
+
+#[derive(Serialize)]
+pub struct BreachResult {
+    pub checked: bool,
+    pub count: u64,
+    /// Enriched per-breach details (name, year, records, exposed data) when the
+    /// analytics endpoint responded; otherwise best-effort names only.
+    pub breaches: Vec<Finding>,
+    pub error: Option<String>,
+}
+
+/// Checks the connected account's email against the XposedOrNot breach databases.
+/// Never fails the audit: network/service errors come back as `error`.
+pub async fn breach_check(email: &str) -> BreachResult {
+    let empty = BreachResult { checked: false, count: 0, breaches: Vec::new(), error: None };
+    let client = match reqwest::Client::builder().timeout(Duration::from_secs(20)).build() {
+        Ok(c) => c,
+        Err(_) => return empty,
+    };
+
+    // 1. Fast check: which breaches contain this email?
+    let resp = match client
+        .get(format!("{}{}", XON_CHECK, percent_encode(email)))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return BreachResult { error: Some(format!("breach service unreachable: {}", e)), ..empty },
+    };
+    if resp.status() == 429 {
+        return BreachResult { error: Some("breach check rate limit reached (25/h free tier) — try again later".to_string()), ..empty };
+    }
+    if !resp.status().is_success() {
+        return BreachResult { error: Some(format!("breach service returned HTTP {}", resp.status())), ..empty };
+    }
+    let v: serde_json::Value = match resp.json().await {
+        Ok(v) => v,
+        Err(_) => return BreachResult { error: Some("breach service returned invalid response".to_string()), ..empty },
+    };
+
+    // {"Error":"Not found"} → clean. {"breaches":[["A","B",...]],"status":"success"} → hit.
+    if v["status"].as_str() != Some("success") {
+        return BreachResult { checked: true, count: 0, breaches: Vec::new(), error: None };
+    }
+    let names: Vec<String> = v["breaches"]
+        .as_array()
+        .map(|outer| {
+            outer
+                .iter()
+                .flat_map(|item| match item {
+                    serde_json::Value::Array(inner) => inner.clone(),
+                    other => vec![other.clone()],
+                })
+                .filter_map(|n| n.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if names.is_empty() {
+        return BreachResult { checked: true, count: 0, breaches: Vec::new(), error: None };
+    }
+
+    // 2. Enrich with year/records/data types (best-effort; ignore failures)
+    let mut breaches: Vec<Finding> = Vec::new();
+    let analytics: Option<serde_json::Value> = async {
+        let r = client
+            .get(format!("{}?email={}", XON_ANALYTICS, percent_encode(email)))
+            .send()
+            .await
+            .ok()?;
+        if !r.status().is_success() {
+            return None;
+        }
+        r.json::<serde_json::Value>().await.ok()
+    }
+    .await;
+    if let Some(av) = analytics {
+        if let Some(list) = av["ExposedBreaches"]["breaches_details"].as_array() {
+            for b in list {
+                let name = b["breach"].as_str().unwrap_or("?");
+                let year = b["xposed_date"].as_str().unwrap_or("");
+                let records = b["xposed_records"].as_u64().unwrap_or(0);
+                let data = b["xposed_data"].as_str().unwrap_or("");
+                let mut detail = String::new();
+                if !year.is_empty() { detail.push_str(&format!("year {}", year)); }
+                if records > 0 { detail.push_str(&format!(" · {} records", records)); }
+                if !data.is_empty() { detail.push_str(&format!(" · exposed: {}", data)); }
+                breaches.push(Finding {
+                    severity: "high".to_string(),
+                    title: format!("Breached site: {}", name),
+                    detail: if detail.is_empty() { "exposed in a known data breach".to_string() } else { detail },
+                });
+            }
+        }
+    }
+    // Fallback: plain names if analytics didn't respond
+    if breaches.is_empty() {
+        breaches = names.iter().map(|n| Finding {
+            severity: "high".to_string(),
+            title: format!("Breached site: {}", n),
+            detail: "exposed in a known data breach".to_string(),
+        }).collect();
+    }
+
+    BreachResult { checked: true, count: breaches.len() as u64, breaches, error: None }
 }
 
 pub async fn audit() -> Result<GmailAuditReport, String> {
@@ -471,6 +584,57 @@ pub async fn audit() -> Result<GmailAuditReport, String> {
         }
     }
 
+    // 3b. Delegates — other Google accounts granted mailbox access
+    if let Ok(Some(dels)) = api_get(&client, &format!("{}/settings/delegates", API), &token).await {
+        for d in as_array(&dels, "delegate") {
+            let addr = d["delegateEmail"].as_str().unwrap_or("?");
+            let can_receive = d["canReceive"].as_bool().unwrap_or(false);
+            let can_send = d["canSend"].as_bool().unwrap_or(false);
+            findings.push(Finding {
+                severity: if can_receive { "high" } else { "medium" }.to_string(),
+                title: "Mailbox delegate".to_string(),
+                detail: format!(
+                    "{} has access to this mailbox (can read: {}, can send: {}) — revoke if you don't recognize it",
+                    addr,
+                    if can_receive { "yes" } else { "no" },
+                    if can_send { "yes" } else { "no" }
+                ),
+            });
+            worst = worst.max(if can_receive { 2 } else { 1 });
+        }
+    }
+
+    // 3c. Legacy protocol access (IMAP/POP) — weaker auth path
+    for (label, path) in [("IMAP", "imap"), ("POP", "pop")] {
+        if let Ok(Some(s)) = api_get(&client, &format!("{}/settings/{}", API, path), &token).await {
+            if !as_array(&s, "accessWindow").is_empty() {
+                findings.push(Finding {
+                    severity: "medium".to_string(),
+                    title: format!("Legacy {} access enabled", label),
+                    detail: format!(
+                        "{} is open on this account — {} allows app-passwords and bypasses some modern protections; disable if you don't use a desktop mail client",
+                        label, label
+                    ),
+                });
+                worst = worst.max(1);
+            }
+        }
+    }
+
+    // 3d. Recovery email/phone
+    if let Ok(Some(rec)) = api_get(&client, &format!("{}/settings/recovery", API), &token).await {
+        let has_email = rec["recoveryEmail"].as_str().map(|s| !s.is_empty()).unwrap_or(false);
+        let has_phone = rec["recoveryPhone"].as_str().map(|s| !s.is_empty()).unwrap_or(false);
+        if !has_email && !has_phone {
+            findings.push(Finding {
+                severity: "medium".to_string(),
+                title: "No recovery email/phone".to_string(),
+                detail: "Account cannot be recovered if access is lost — add recovery options at myaccount.google.com/signinoptions/recovery".to_string(),
+            });
+            worst = worst.max(1);
+        }
+    }
+
     // 4. Exposure counts (counts only — no content is read or stored)
     let queries = [
         ("security_alerts_90d", "from:(no-reply@accounts.google.com) newer_than:90d"),
@@ -510,6 +674,49 @@ pub async fn audit() -> Result<GmailAuditReport, String> {
         worst = worst.max(1);
     }
 
+    // 5. Breach database check — is this email sold/leaked on known breach sites?
+    let breach = breach_check(&email).await;
+    counts.insert("breach_count".to_string(), match breach.checked {
+        true => serde_json::json!(breach.count),
+        false => serde_json::Value::Null,
+    });
+    match (breach.checked, breach.error) {
+        (true, _) if breach.count > 0 => {
+            let mut detail = format!(
+                "This email appears in {} known data breach(es) — reused passwords may already be cracked and sold. Top breaches:",
+                breach.count
+            );
+            for f in breach.breaches.iter().take(8) {
+                detail.push_str(&format!("\n• {} — {}", f.title, f.detail));
+            }
+            if breach.count > 8 {
+                detail.push_str(&format!("\n… and {} more", breach.count - 8));
+            }
+            detail.push_str("\nAction: change the password on every listed service and enable 2-Step Verification everywhere.");
+            findings.push(Finding {
+                severity: "high".to_string(),
+                title: format!("Email found in {} data breaches", breach.count),
+                detail,
+            });
+            worst = worst.max(2);
+        }
+        (true, _) => {
+            findings.push(Finding {
+                severity: "info".to_string(),
+                title: "Email not found in known breaches".to_string(),
+                detail: "Checked against XposedOrNot breach databases — no known exposure. Still reuse-protect with a password manager.".to_string(),
+            });
+        }
+        (false, Some(e)) => {
+            findings.push(Finding {
+                severity: "info".to_string(),
+                title: "Breach check unavailable".to_string(),
+                detail: e,
+            });
+        }
+        (false, None) => {}
+    }
+
     let verdict = if worst >= 2 { "failed" } else if worst == 1 { "warning" } else { "passed" };
 
     Ok(GmailAuditReport {
@@ -522,56 +729,250 @@ pub async fn audit() -> Result<GmailAuditReport, String> {
     })
 }
 
-/// Scan integration: wraps the audit into a CheckResult for the main scan flow.
-pub async fn audit_check() -> CheckResult {
-    let base = |status, severity, details: String| CheckResult {
-        id: "gmail".to_string(),
-        name: "Gmail Account Audit".to_string(),
-        description: "Gmail account security: forwarding, filters, send-as, sensitive mail exposure".to_string(),
+/// Scan integration: one CheckResult per audit area so the Full Report shows
+/// each Gmail issue separately (and the score counts each area only once).
+pub async fn audit_checks() -> Vec<CheckResult> {
+    let report = match audit().await {
+        Ok(r) => r,
+        Err(e) => {
+            return vec![CheckResult {
+                id: "gmail".to_string(),
+                name: "Gmail Account Audit".to_string(),
+                description: "Gmail account security audit".to_string(),
+                severity: Severity::Info,
+                status: CheckStatus::Error,
+                details: format!("Gmail audit skipped: {}", e),
+                remediation: None,
+            }]
+        }
+    };
+
+    let find = |needle: &str| {
+        report
+            .findings
+            .iter()
+            .find(|f| f.title.to_lowercase().contains(needle))
+    };
+    let mk = |id: &str, name: &str, description: &str, status: CheckStatus, severity: Severity, details: String, remediation: Option<&str>| CheckResult {
+        id: id.to_string(),
+        name: name.to_string(),
+        description: description.to_string(),
         severity,
         status,
         details,
-        remediation: None,
+        remediation: remediation.map(|s| s.to_string()),
     };
 
-    match audit().await {
-        Ok(report) => {
-            let high = report.findings.iter().any(|f| f.severity == "high");
-            let medium = report.findings.iter().any(|f| f.severity == "medium");
+    let mut out = Vec::new();
 
-            // Per-area verdicts so the user can see exactly what was checked
-            let has = |needle: &str| report.findings.iter().any(|f| f.title.to_lowercase().contains(needle));
-            let fwd = if has("forwarding") { "❌ ENABLED" } else { "✅ disabled" };
-            let filt = if has("hide security") { "❌ hides security mail" } else if has("filter") { "⚠️ configured — review" } else { "✅ clean" };
-            let sendas = if has("send-as") { "⚠️ extra address" } else { "✅ only own address" };
-            let num = |k: &str| report.counts[k].as_u64().map(|v| v.to_string()).unwrap_or_else(|| "—".to_string());
-            let verdict_word = match report.verdict.as_str() {
-                "failed" => "FAILED — compromise signals",
-                "warning" => "WARNING — suspicious settings",
-                _ => "CLEAN",
-            };
+    // 1. Auto-forwarding
+    match find("automatic forwarding") {
+        Some(f) => out.push(mk(
+            "gmail_forwarding",
+            "Gmail: Auto-Forwarding",
+            "All incoming mail forwarded to another address (classic takeover signal)",
+            if f.severity == "high" { CheckStatus::Failed } else { CheckStatus::Warning },
+            if f.severity == "high" { Severity::High } else { Severity::Medium },
+            format!("{} — {}", report.email, f.detail),
+            Some("Remove unknown forwarding rules: Gmail > Settings > Auto-forwarding"),
+        )),
+        None => out.push(mk(
+            "gmail_forwarding",
+            "Gmail: Auto-Forwarding",
+            "All incoming mail forwarded to another address (classic takeover signal)",
+            CheckStatus::Passed,
+            Severity::Info,
+            "No automatic forwarding configured (checked read-only)".to_string(),
+            None,
+        )),
+    }
 
-            let details = format!(
-                "{} ({} messages) — {}. Checked read-only: auto-forwarding {}, filters {}, send-as {}. 90-day exposure: {} Google security alerts, {} verification-code mails, {} password-reset mails (counts only, no content read).",
+    // 2. Filters hiding security mail
+    if let Some(f) = find("hide security") {
+        out.push(mk(
+            "gmail_filters",
+            "Gmail: Mail Filters",
+            "Filters that delete/forward security-related mail (attacker pattern)",
+            CheckStatus::Failed,
+            Severity::High,
+            format!("{} — {}", report.email, f.detail),
+            Some("Review at Gmail > Settings > Filters and Blocked Addresses; delete unknown rules"),
+        ));
+    } else if let Some(f) = find("filter") {
+        out.push(mk(
+            "gmail_filters",
+            "Gmail: Mail Filters",
+            "Filters that delete/forward security-related mail (attacker pattern)",
+            CheckStatus::Warning,
+            Severity::Info,
+            format!("{} — {}", report.email, f.detail),
+            None,
+        ));
+    } else {
+        out.push(mk(
+            "gmail_filters",
+            "Gmail: Mail Filters",
+            "Filters that delete/forward security-related mail (attacker pattern)",
+            CheckStatus::Passed,
+            Severity::Info,
+            "No filters that hide security-related mail".to_string(),
+            None,
+        ));
+    }
+
+    // 3. Send-as addresses
+    match find("send-as") {
+        Some(f) => out.push(mk(
+            "gmail_sendas",
+            "Gmail: Send-As Addresses",
+            "Addresses that can send email as this account",
+            if f.severity == "medium" { CheckStatus::Warning } else { CheckStatus::Passed },
+            if f.severity == "medium" { Severity::Medium } else { Severity::Info },
+            format!("{} — {}", report.email, f.detail),
+            Some("Remove unknown send-as addresses: Gmail > Settings > Accounts"),
+        )),
+        None => out.push(mk(
+            "gmail_sendas",
+            "Gmail: Send-As Addresses",
+            "Addresses that can send email as this account",
+            CheckStatus::Passed,
+            Severity::Info,
+            "Only the account's own address can send as it".to_string(),
+            None,
+        )),
+    }
+
+    // 3b+3d. Delegates & recovery — who else can access the account
+    let access_findings: Vec<&Finding> = report
+        .findings
+        .iter()
+        .filter(|f| f.title.to_lowercase().contains("delegate") || f.title.to_lowercase().contains("recovery"))
+        .collect();
+    if access_findings.is_empty() {
+        out.push(mk(
+            "gmail_access",
+            "Gmail: Delegates & Recovery",
+            "Other accounts with mailbox access; recovery options configured",
+            CheckStatus::Passed,
+            Severity::Info,
+            "No mailbox delegates; recovery email/phone configured".to_string(),
+            None,
+        ));
+    } else {
+        let worst_sev = access_findings.iter().any(|f| f.severity == "high");
+        let details = access_findings
+            .iter()
+            .map(|f| format!("{} — {}", f.title, f.detail))
+            .collect::<Vec<_>>()
+            .join("\n");
+        out.push(mk(
+            "gmail_access",
+            "Gmail: Delegates & Recovery",
+            "Other accounts with mailbox access; recovery options configured",
+            if worst_sev { CheckStatus::Failed } else { CheckStatus::Warning },
+            if worst_sev { Severity::High } else { Severity::Medium },
+            format!("{} — {}", report.email, details),
+            Some("Revoke unknown delegates: Google Account > Security > Third-party access; add recovery options at myaccount.google.com/signinoptions/recovery"),
+        ));
+    }
+
+    // 3c. Legacy protocol access (IMAP/POP)
+    let legacy: Vec<&Finding> = report
+        .findings
+        .iter()
+        .filter(|f| f.title.to_lowercase().contains("legacy"))
+        .collect();
+    if legacy.is_empty() {
+        out.push(mk(
+            "gmail_legacy",
+            "Gmail: Legacy Protocol Access",
+            "IMAP/POP access (app-passwords, weaker auth path)",
+            CheckStatus::Passed,
+            Severity::Info,
+            "IMAP and POP disabled on this account".to_string(),
+            None,
+        ));
+    } else {
+        let details = legacy
+            .iter()
+            .map(|f| format!("{} — {}", f.title, f.detail))
+            .collect::<Vec<_>>()
+            .join("\n");
+        out.push(mk(
+            "gmail_legacy",
+            "Gmail: Legacy Protocol Access",
+            "IMAP/POP access (app-passwords, weaker auth path)",
+            CheckStatus::Warning,
+            Severity::Medium,
+            format!("{} — {}", report.email, details),
+            Some("Disable if unused: myaccount.google.com/security → less secure apps / Gmail settings > Forwarding and POP/IMAP"),
+        ));
+    }
+
+    // 4. Breach database exposure
+    if let Some(f) = find("data breaches") {
+        out.push(mk(
+            "gmail_breach",
+            "Gmail: Breach Database Exposure",
+            "Is this email exposed in known data breaches (passwords sold/leaked)?",
+            CheckStatus::Failed,
+            Severity::High,
+            f.detail.clone(),
+            Some("Change the password on every listed service and enable 2-Step Verification everywhere"),
+        ));
+    } else if find("not found in known breaches").is_some() {
+        out.push(mk(
+            "gmail_breach",
+            "Gmail: Breach Database Exposure",
+            "Is this email exposed in known data breaches (passwords sold/leaked)?",
+            CheckStatus::Passed,
+            Severity::Info,
+            format!("{} — not found in XposedOrNot breach databases", report.email),
+            None,
+        ));
+    } else {
+        let note = find("unavailable").map(|f| f.detail.clone()).unwrap_or_else(|| "service unavailable".to_string());
+        out.push(mk(
+            "gmail_breach",
+            "Gmail: Breach Database Exposure",
+            "Is this email exposed in known data breaches (passwords sold/leaked)?",
+            CheckStatus::Skipped,
+            Severity::Info,
+            format!("Breach check skipped: {}", note),
+            None,
+        ));
+    }
+
+    // 5. Sensitive-mail exposure counts
+    let num = |k: &str| report.counts[k].as_u64().map(|v| v.to_string()).unwrap_or_else(|| "—".to_string());
+    if let Some(f) = find("security-sensitive") {
+        out.push(mk(
+            "gmail_exposure",
+            "Gmail: Sensitive Mail Exposure",
+            "Volume of OTP / password-reset / security-alert mails in the mailbox (counts only)",
+            CheckStatus::Warning,
+            Severity::Medium,
+            format!("{} — {}", report.email, f.detail),
+            Some("Purge old verification-code and password-reset mails"),
+        ));
+    } else {
+        out.push(mk(
+            "gmail_exposure",
+            "Gmail: Sensitive Mail Exposure",
+            "Volume of OTP / password-reset / security-alert mails in the mailbox (counts only)",
+            CheckStatus::Passed,
+            Severity::Info,
+            format!(
+                "{} ({} messages) — 90-day exposure: {} Google security alerts, {} verification-code mails, {} password-reset mails (counts only, no content read)",
                 report.email,
                 report.messages_total,
-                verdict_word,
-                fwd,
-                filt,
-                sendas,
                 num("security_alerts_90d"),
                 num("verification_codes_90d"),
                 num("password_reset_mail_90d"),
-            );
-            let (status, severity) = if high {
-                (CheckStatus::Failed, Severity::High)
-            } else if medium || report.verdict == "warning" {
-                (CheckStatus::Warning, Severity::Medium)
-            } else {
-                (CheckStatus::Passed, Severity::Info)
-            };
-            base(status, severity, details)
-        }
-        Err(e) => base(CheckStatus::Error, Severity::Info, format!("Gmail audit skipped: {}", e)),
+            ),
+            None,
+        ));
     }
+
+    out
 }

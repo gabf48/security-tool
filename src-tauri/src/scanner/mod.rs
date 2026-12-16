@@ -102,14 +102,22 @@ impl Scanner {
             handles.push(tokio::spawn(ports::check()));
         }
         // Gmail audit runs automatically when a Gmail account is connected
-        if crate::gmail::is_connected() {
-            handles.push(tokio::spawn(crate::gmail::audit_check()));
-        }
+        // (one check per audit area, appended after the system checks)
+        let gmail_handle = if crate::gmail::is_connected() {
+            Some(tokio::spawn(crate::gmail::audit_checks()))
+        } else {
+            None
+        };
 
         // Wait for all checks to complete
         for handle in handles {
             if let Ok(result) = handle.await {
                 checks.push(result);
+            }
+        }
+        if let Some(handle) = gmail_handle {
+            if let Ok(results) = handle.await {
+                checks.extend(results);
             }
         }
 
