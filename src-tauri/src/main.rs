@@ -5,6 +5,7 @@ mod reporter;
 mod types;
 mod updater;
 mod supabase;
+mod gmail;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -92,6 +93,13 @@ pub fn run() {
             commands::scan_get_all,
             // Admin
             commands::admin_get_users,
+            // Gmail audit
+            commands::gmail_set_client_id,
+            commands::gmail_get_client_id,
+            commands::gmail_status,
+            commands::gmail_connect,
+            commands::gmail_disconnect,
+            commands::gmail_audit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -231,6 +239,37 @@ mod commands {
     #[tauri::command]
     pub async fn admin_get_users(access_token: String, state: State<'_, AppState>) -> std::result::Result<Vec<supabase::UserProfile>, String> {
         state.supabase.get_all_users(&access_token).await.map_err(|e| e.to_string())
+    }
+
+    // ===== GMAIL AUDIT COMMANDS =====
+    #[tauri::command]
+    pub fn gmail_set_client_id(client_id: String) -> std::result::Result<(), String> {
+        gmail::set_client_id(&client_id)
+    }
+
+    #[tauri::command]
+    pub fn gmail_get_client_id() -> String {
+        gmail::get_client_id()
+    }
+
+    #[tauri::command]
+    pub fn gmail_status() -> gmail::GmailStatus {
+        gmail::status()
+    }
+
+    #[tauri::command]
+    pub async fn gmail_connect() -> std::result::Result<String, String> {
+        gmail::connect().await
+    }
+
+    #[tauri::command]
+    pub fn gmail_disconnect() {
+        gmail::disconnect();
+    }
+
+    #[tauri::command]
+    pub async fn gmail_audit() -> std::result::Result<gmail::GmailAuditReport, String> {
+        gmail::audit().await
     }
 }
 

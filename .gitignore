@@ -48,3 +48,5 @@ coverage/
 *.snap
 *.flatpak
 *.AppImage
+# Gmail OAuth secret (build-time injection)
+src-tauri/gmail_secret.txt

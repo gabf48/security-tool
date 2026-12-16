@@ -86,6 +86,14 @@
                         </svg>
                         <span>History</span>
                     </button>
+                    <button class="btn btn-secondary" id="gmailBtn">
+                        <svg class="btn-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="2" y="4" width="20" height="16" rx="2"/>
+                            <path d="m22 7-10 5L2 7"/>
+                            <path d="M12 22v-4"/>
+                        </svg>
+                        <span>Gmail Audit</span>
+                    </button>
                     <button class="btn btn-secondary" id="settingsBtn">
                         <svg class="btn-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <circle cx="12" cy="12" r="3"/>
@@ -317,6 +325,40 @@
             <div class="history-list" id="historyList">
                 <div class="empty-state">No scan history yet</div>
             </div>
+        </div>
+    </div>
+
+    <!-- Gmail Audit Modal -->
+    <div class="modal modal-large" id="gmailModal">
+        <div class="modal-header">
+            <h3>Gmail Account Audit</h3>
+            <button class="modal-close" id="gmailClose">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="gmail-status" id="gmailStatus">
+                <div class="empty-state">Checking connection…</div>
+            </div>
+
+            <details class="gmail-oauth-config" id="gmailOAuthConfig">
+                <summary>Google OAuth configuration</summary>
+                <p class="hint">Google Cloud Console → enable <strong>Gmail API</strong> → OAuth consent screen (External, in testing) → Credentials → <strong>OAuth Client ID (Desktop app)</strong>. Paste the Client ID below.</p>
+                <div class="gmail-clientid-row">
+                    <input type="text" id="txtGmailClientId" placeholder="1234567890-abc123.apps.googleusercontent.com" spellcheck="false">
+                    <button class="btn btn-secondary" id="gmailSaveClientId">Save</button>
+                </div>
+            </details>
+
+            <p class="gmail-scope-note">The audit requests <strong>read-only</strong> access to your Gmail (messages metadata and account settings). It cannot send, delete or modify your emails. Tokens are stored locally on this PC only.</p>
+            <div class="gmail-actions">
+                <button class="btn btn-primary" id="gmailConnectBtn">Connect Gmail</button>
+                <button class="btn btn-secondary" id="gmailAuditBtn" style="display:none;">Run Analysis</button>
+                <button class="btn btn-secondary" id="gmailDisconnectBtn" style="display:none;">Disconnect</button>
+            </div>
+            <div class="gmail-waiting" id="gmailWaiting" style="display:none;">
+                <span class="spinner"></span> Waiting for Google consent in your browser…
+            </div>
+
+            <div id="gmailAuditResults"></div>
         </div>
     </div>
 

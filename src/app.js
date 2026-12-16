@@ -301,11 +301,127 @@ class SecurityScannerApp {
         document.getElementById('saveReportBtn').addEventListener('click', () => this.saveReport());
         document.getElementById('reportClose').addEventListener('click', () => this.hideModal('reportModal'));
 
+        // Gmail audit modal
+        document.getElementById('gmailBtn').addEventListener('click', () => {
+            this.showModal('gmailModal');
+            this.refreshGmailStatus();
+        });
+        document.getElementById('gmailClose').addEventListener('click', () => this.hideModal('gmailModal'));
+        document.getElementById('gmailSaveClientId').addEventListener('click', async () => {
+            try {
+                await invoke('gmail_set_client_id', { clientId: document.getElementById('txtGmailClientId').value.trim() });
+                this.showError('Google Client ID saved');
+                this.refreshGmailStatus();
+            } catch (e) {
+                this.showError('Failed to save Client ID: ' + e);
+            }
+        });
+        document.getElementById('gmailConnectBtn').addEventListener('click', () => this.gmailConnect());
+        document.getElementById('gmailAuditBtn').addEventListener('click', () => this.gmailRunAudit());
+        document.getElementById('gmailDisconnectBtn').addEventListener('click', async () => {
+            await invoke('gmail_disconnect');
+            document.getElementById('gmailAuditResults').innerHTML = '';
+            this.refreshGmailStatus();
+        });
+
         // Keyboard shortcuts
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') this.hideAllModals();
             if (e.key === 'F5' && !this.scanInProgress) this.startScan();
         });
+    }
+
+    async refreshGmailStatus() {
+        const statusEl = document.getElementById('gmailStatus');
+        try {
+            const st = await invoke('gmail_status');
+            if (st.connected) {
+                statusEl.innerHTML = `
+                    <div class="gmail-connected">
+                        <span class="gmail-dot"></span>
+                        Connected as <strong>${st.email || 'unknown'}</strong>
+                    </div>`;
+            } else {
+                statusEl.innerHTML = `<div class="gmail-disconnected">Not connected — link a Gmail account to run the audit.</div>`;
+            }
+            document.getElementById('gmailConnectBtn').style.display = st.connected ? 'none' : '';
+            document.getElementById('gmailAuditBtn').style.display = st.connected ? '' : 'none';
+            document.getElementById('gmailDisconnectBtn').style.display = st.connected ? '' : 'none';
+            // OAuth config is developer-only: hidden when a Client ID is built in
+            const oauthCfg = document.getElementById('gmailOAuthConfig');
+            oauthCfg.style.display = st.has_client_id ? 'none' : '';
+            if (!st.has_client_id) oauthCfg.open = true;
+            const savedId = await invoke('gmail_get_client_id');
+            if (savedId) document.getElementById('txtGmailClientId').value = savedId;
+        } catch (e) {
+            statusEl.innerHTML = `<div class="gmail-disconnected">Status check failed: ${e}</div>`;
+        }
+    }
+
+    async gmailConnect() {
+        const waiting = document.getElementById('gmailWaiting');
+        document.getElementById('gmailConnectBtn').disabled = true;
+        waiting.style.display = 'flex';
+        try {
+            const email = await invoke('gmail_connect');
+            this.showError(`Gmail connected: ${email}`);
+            document.getElementById('gmailAuditResults').innerHTML = '';
+        } catch (e) {
+            this.showError('Gmail connection failed: ' + e);
+        } finally {
+            waiting.style.display = 'none';
+            document.getElementById('gmailConnectBtn').disabled = false;
+            this.refreshGmailStatus();
+        }
+    }
+
+    async gmailRunAudit() {
+        const results = document.getElementById('gmailAuditResults');
+        const btn = document.getElementById('gmailAuditBtn');
+        btn.disabled = true;
+        btn.textContent = 'Analyzing…';
+        results.innerHTML = '<div class="empty-state">Querying Gmail API…</div>';
+        try {
+            const report = await invoke('gmail_audit');
+            results.innerHTML = this.renderGmailAudit(report);
+        } catch (e) {
+            results.innerHTML = `<div class="gmail-verdict failed">Audit failed: ${e}</div>`;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Run Analysis';
+        }
+    }
+
+    renderGmailAudit(report) {
+        const verdictLabel = { passed: 'CLEAN', warning: 'SUSPICIOUS', failed: 'COMPROMISED SIGNALS' }[report.verdict] || report.verdict.toUpperCase();
+        const findings = report.findings.length === 0
+            ? '<div class="gmail-finding info"><span class="gmail-finding-title">No anomalies detected</span></div>'
+            : report.findings.map(f => `
+                <div class="gmail-finding ${f.severity}">
+                    <span class="gmail-finding-sev ${f.severity}">${f.severity.toUpperCase()}</span>
+                    <span class="gmail-finding-title">${f.title}</span>
+                    <div class="gmail-finding-detail">${f.detail}</div>
+                </div>`).join('');
+
+        const counts = report.counts || {};
+        const fmt = v => v == null ? '—' : v;
+        const checklist = (report.manual_checklist || []).map(c => `<li>${c}</li>`).join('');
+
+        return `
+            <div class="gmail-verdict ${report.verdict}">
+                <span class="gmail-verdict-label">${verdictLabel}</span>
+                <span class="gmail-verdict-meta">${report.email} · ${report.messages_total} messages</span>
+            </div>
+            <div class="gmail-findings">${findings}</div>
+            <div class="gmail-counts">
+                <span>Security alerts (90d): <strong>${fmt(counts.security_alerts_90d)}</strong></span>
+                <span>Verification codes (90d): <strong>${fmt(counts.verification_codes_90d)}</strong></span>
+                <span>Password-reset mail (90d): <strong>${fmt(counts.password_reset_mail_90d)}</strong></span>
+            </div>
+            <details class="gmail-checklist">
+                <summary>Manual checks (not available via API)</summary>
+                <ul>${checklist}</ul>
+            </details>`;
     }
 
     switchTab(tabName) {

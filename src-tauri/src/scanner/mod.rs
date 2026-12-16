@@ -101,6 +101,10 @@ impl Scanner {
         if config.check_listening_ports {
             handles.push(tokio::spawn(ports::check()));
         }
+        // Gmail audit runs automatically when a Gmail account is connected
+        if crate::gmail::is_connected() {
+            handles.push(tokio::spawn(crate::gmail::audit_check()));
+        }
 
         // Wait for all checks to complete
         for handle in handles {
