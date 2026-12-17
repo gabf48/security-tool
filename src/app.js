@@ -50,6 +50,10 @@ class SecurityScannerApp {
         }
 
         if (isAuthenticated) {
+            // Gmail connection belongs to this app user — tell the backend who is signed in
+            if (user?.id) {
+                invoke('gmail_set_user', { userId: user.id }).catch(() => {});
+            }
             this.showMainApp();
             if (isAdmin) {
                 this.showAdminTab();
@@ -59,6 +63,7 @@ class SecurityScannerApp {
             this.loadUserConfig();
             this.loadLastScan();
         } else {
+            invoke('gmail_set_user', { userId: '' }).catch(() => {});
             this.showLoginPage();
         }
     }
@@ -114,15 +119,22 @@ class SecurityScannerApp {
         }
     }
 
+    toggleAdminView() {
+        const section = document.getElementById('adminDashboardSection');
+        if (!section) return;
+        const visible = section.style.display !== 'none';
+        section.style.display = visible ? 'none' : 'block';
+        if (!visible) {
+            this.adminDashboard?.refresh();
+            section.scrollIntoView({ behavior: 'smooth' });
+        }
+    }
+
     hideAdminTab() {
         const adminTab = document.getElementById('adminTabBtn');
         if (adminTab) adminTab.style.display = 'none';
-
-        // Hide admin dashboard content
-        const adminContent = document.getElementById('tab-admin');
-        if (adminContent) adminContent.classList.remove('active');
-        const adminTabBtn = document.querySelector('[data-tab="admin"]');
-        if (adminTabBtn) adminTabBtn.classList.remove('active');
+        const section = document.getElementById('adminDashboardSection');
+        if (section) section.style.display = 'none';
     }
 
     bindLogout() {
@@ -261,10 +273,10 @@ class SecurityScannerApp {
         // Settings button
         document.getElementById('settingsBtn').addEventListener('click', () => this.showModal('settingsModal'));
 
-        // Admin tab button
+        // Admin dashboard toggle button
         const adminTabBtn = document.getElementById('adminTabBtn');
         if (adminTabBtn) {
-            adminTabBtn.addEventListener('click', () => this.switchTab('admin'));
+            adminTabBtn.addEventListener('click', () => this.toggleAdminView());
         }
 
         // Modal close buttons

@@ -6,13 +6,22 @@ let currentSession = null;
 let currentProfile = null;
 let listeners = [];
 
+// Admin = role 'admin' in profiles, or one of these owner accounts
+// (fallback so the app owner never loses the dashboard if the profile query fails)
+const ADMIN_EMAILS = ['gabf48@gmail.com'];
+
+function computeIsAdmin() {
+  return currentProfile?.role === 'admin'
+    || ADMIN_EMAILS.includes((currentUser?.email || '').toLowerCase());
+}
+
 function notifyListeners() {
   listeners.forEach(cb => cb({
     user: currentUser,
     session: currentSession,
     profile: currentProfile,
     isAuthenticated: !!currentUser,
-    isAdmin: currentProfile?.role === 'admin',
+    isAdmin: computeIsAdmin(),
   }));
 }
 
@@ -51,7 +60,7 @@ export function subscribe(listener) {
     session: currentSession,
     profile: currentProfile,
     isAuthenticated: !!currentUser,
-    isAdmin: currentProfile?.role === 'admin',
+    isAdmin: computeIsAdmin(),
   });
   return () => {
     listeners = listeners.filter(l => l !== listener);
@@ -64,7 +73,7 @@ export function getAuthState() {
     session: currentSession,
     profile: currentProfile,
     isAuthenticated: !!currentUser,
-    isAdmin: currentProfile?.role === 'admin',
+    isAdmin: computeIsAdmin(),
   };
 }
 

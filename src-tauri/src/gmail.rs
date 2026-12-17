@@ -12,7 +12,6 @@ const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 const CLIENT_ID_FILE: &str = "gmail_config.json";
-const TOKEN_FILE: &str = "gmail_token.json";
 
 // XposedOrNot breach databases (free tier, no key; limits: 2 req/s, 25/h, 100/day per IP).
 // Only the connected account's email address is sent to this service.
@@ -23,6 +22,29 @@ fn data_dir() -> std::path::PathBuf {
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("security-scanner")
+}
+
+// ─── Current app user ────────────────────────────────────────────────────────
+// The Gmail connection belongs to the signed-in app user, not to the PC.
+// The frontend calls set_current_user() on login; tokens are stored per user.
+static CURRENT_USER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn set_current_user(user_id: &str) {
+    let clean: String = user_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    let mut guard = CURRENT_USER.lock().unwrap();
+    *guard = if clean.is_empty() { None } else { Some(clean) };
+}
+
+fn current_user() -> Option<String> {
+    CURRENT_USER.lock().unwrap().clone()
+}
+
+/// Per-user token file; None when no app user is signed in.
+fn token_file() -> Option<std::path::PathBuf> {
+    current_user().map(|u| data_dir().join(format!("gmail_token_{}.json", u)))
 }
 
 fn percent_encode(s: &str) -> String {
@@ -50,15 +72,16 @@ pub struct GmailTokens {
 
 impl GmailTokens {
     fn load() -> Option<Self> {
-        std::fs::read_to_string(data_dir().join(TOKEN_FILE))
+        std::fs::read_to_string(token_file()?)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
     }
 
     fn save(&self) -> Result<(), String> {
+        let path = token_file().ok_or("No app user signed in — log in before connecting Gmail")?;
         std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
         std::fs::write(
-            data_dir().join(TOKEN_FILE),
+            path,
             serde_json::to_string_pretty(self).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())
@@ -152,7 +175,9 @@ pub fn status() -> GmailStatus {
 }
 
 pub fn disconnect() {
-    let _ = std::fs::remove_file(data_dir().join(TOKEN_FILE));
+    if let Some(path) = token_file() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 pub fn is_connected() -> bool {
@@ -189,6 +214,9 @@ async fn fetch_profile_email(client: &reqwest::Client, access_token: &str) -> Op
 /// Full connect flow: opens the system browser, waits for the loopback redirect,
 /// exchanges the code (PKCE) and stores tokens. Returns the connected email.
 pub async fn connect() -> Result<String, String> {
+    if current_user().is_none() {
+        return Err("Log in to the app first — the Gmail connection belongs to your account".to_string());
+    }
     let client_id = load_client_id()?;
     let verifier = random_verifier();
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));

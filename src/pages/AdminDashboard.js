@@ -1,6 +1,7 @@
 // AdminDashboard.js
 import { getAllUsers, getAllScans } from '../lib/supabase.js';
 import { formatDate, formatDuration } from '../lib/utils.js';
+import { invoke } from '@tauri-apps/api/core';
 
 export function createAdminDashboard(onLogout) {
   const container = document.createElement('div');
@@ -22,9 +23,8 @@ export function createAdminDashboard(onLogout) {
           <thead>
             <tr>
               <th>Email</th>
-              <th>Role</th>
-              <th>Status</th>
-              <th>Created</th>
+              <th>Score</th>
+              <th>Last Scan</th>
               <th>Last Sign In</th>
               <th>Actions</th>
             </tr>
@@ -41,15 +41,17 @@ export function createAdminDashboard(onLogout) {
         <table class="admin-table" id="scans-table">
           <thead>
             <tr>
-              <th>User</th>
-              <th>Computer</th>
-              <th>Version</th>
-              <th>Duration</th>
-              <th>Passed</th>
-              <th>Failed</th>
-              <th>Warnings</th>
-              <th>Critical</th>
-              <th>Date</th>
+              <th class="sortable" data-sort="user">User</th>
+              <th class="sortable" data-sort="computer">Computer</th>
+              <th class="sortable" data-sort="version">Version</th>
+              <th class="sortable" data-sort="duration">Duration</th>
+              <th class="sortable" data-sort="passed">Passed</th>
+              <th class="sortable" data-sort="failed">Failed</th>
+              <th class="sortable" data-sort="warnings">Warnings</th>
+              <th class="sortable" data-sort="critical">Critical</th>
+              <th class="sortable" data-sort="score">Score</th>
+              <th class="sortable" data-sort="date">Date</th>
+              <th>Report</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -114,11 +116,31 @@ export function createAdminDashboard(onLogout) {
       animation: fadeIn 200ms ease;
     }
     .table-container {
-      overflow-x: auto;
+      overflow: auto;
+      max-height: 65vh;
       border: 1px solid var(--border-color);
       border-radius: var(--radius);
       background: var(--bg-secondary);
     }
+    .admin-table th.sortable {
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .admin-table th.sortable:hover { color: var(--text-primary); }
+    .admin-table th .sort-arrow { font-size: 10px; margin-left: 4px; }
+    .admin-table td { white-space: nowrap; }
+    /* Hide the User column when the table is filtered to one user */
+    .admin-table.hide-user-col th:first-child,
+    .admin-table.hide-user-col td:first-child { display: none; }
+    .btn-report {
+      padding: 4px 10px; font-size: 12px; font-weight: 600;
+      background: var(--bg-tertiary); color: var(--text-primary);
+      border: 1px solid var(--border-color); border-radius: var(--radius);
+      cursor: pointer; white-space: nowrap;
+    }
+    .btn-report:hover { background: var(--primary); color: white; }
+    .btn-report:disabled { opacity: 0.6; cursor: default; }
     .admin-table {
       width: 100%;
       border-collapse: collapse;
@@ -187,6 +209,16 @@ export function createAdminDashboard(onLogout) {
     .count-badge.failed { background: var(--danger-bg); color: var(--danger); }
     .count-badge.warning { background: var(--warning-bg); color: var(--warning); }
     .count-badge.critical { background: #fecaca; color: #991b1b; }
+    .score-badge {
+      font-weight: 700; padding: 2px 10px; border-radius: 12px; font-size: 12px;
+      display: inline-block; min-width: 52px; text-align: center;
+    }
+    .score-badge.excellent { background: #064e3b; color: #34d399; }
+    .score-badge.good      { background: #14532d; color: #a3e635; }
+    .score-badge.fair      { background: #713f12; color: #facc15; }
+    .score-badge.atrisk    { background: #7c2d12; color: #fb923c; }
+    .score-badge.critical  { background: #7f1d1d; color: #f87171; }
+    .score-badge.none      { background: var(--bg-tertiary); color: var(--text-muted); }
     .loading, .empty-state {
       padding: 40px;
       text-align: center;
@@ -216,11 +248,70 @@ export function createAdminDashboard(onLogout) {
       const tab = btn.dataset.tab;
       tabBtns.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
       tabContents.forEach(c => c.classList.toggle('active', c.id === `tab-${tab}`));
+      // Clicking "All Scans" clears a per-user filter
+      if (tab === 'scans' && viewScans !== null) {
+        viewScans = null;
+        btn.textContent = `All Scans (${allScans.length})`;
+        renderScans();
+      }
+    });
+  });
+
+  // Column sorting (click header to toggle asc/desc)
+  let sortKey = 'date';
+  let sortDir = -1; // -1 desc, 1 asc
+
+  function sortValue(scan, key) {
+    const s = scan.summary || {};
+    switch (key) {
+      case 'user': return (usersById[scan.user_id]?.email || scan.user_name || '').toLowerCase();
+      case 'computer': return (scan.computer_name || '').toLowerCase();
+      case 'version': return scan.tool_version || '';
+      case 'duration': return scan.duration_ms || 0;
+      case 'passed': return s.passed || 0;
+      case 'failed': return s.failed || 0;
+      case 'warnings': return s.warnings || 0;
+      case 'critical': return s.critical || 0;
+      case 'score': return s.score ?? -1;
+      default: return scan.created_at || '';
+    }
+  }
+
+  function updateSortIndicators() {
+    container.querySelectorAll('#scans-table th.sortable').forEach(th => {
+      const arrow = th.querySelector('.sort-arrow');
+      if (th.dataset.sort === sortKey) {
+        if (arrow) arrow.textContent = sortDir === 1 ? '▲' : '▼';
+      } else if (arrow) {
+        arrow.textContent = '';
+      }
+    });
+  }
+
+  container.querySelectorAll('#scans-table th.sortable').forEach(th => {
+    th.innerHTML = `${th.textContent}<span class="sort-arrow"></span>`;
+    th.addEventListener('click', () => {
+      const key = th.dataset.sort;
+      if (sortKey === key) {
+        sortDir = -sortDir;
+      } else {
+        sortKey = key;
+        sortDir = key === 'date' || key === 'duration' || key === 'score' ? -1 : 1;
+      }
+      updateSortIndicators();
+      renderScans();
     });
   });
 
   // Logout
   container.querySelector('#btn-logout').addEventListener('click', onLogout);
+
+  // Score 0-100 colored badge (mirrors app.js scoreInfo thresholds)
+  function scoreBadge(score) {
+    if (score == null) return '<span class="score-badge none">—</span>';
+    const cls = score >= 90 ? 'excellent' : score >= 75 ? 'good' : score >= 50 ? 'fair' : score >= 30 ? 'atrisk' : 'critical';
+    return `<span class="score-badge ${cls}">${score}/100</span>`;
+  }
 
   // Load data
   async function loadUsers() {
@@ -235,18 +326,26 @@ export function createAdminDashboard(onLogout) {
 
     try {
       const users = await getAllUsers();
+      usersById = {};
+      users.forEach(u => { usersById[u.id] = u; });
       tabBtn.textContent = `Users (${users.length})`;
 
       if (users.length === 0) {
         empty.style.display = 'block';
       } else {
+        // Latest scan per user (allScans is sorted newest-first)
+        const latestByUser = {};
+        for (const s of allScans) {
+          if (s.user_id && !latestByUser[s.user_id]) latestByUser[s.user_id] = s;
+        }
         users.forEach(user => {
+          const latest = latestByUser[user.id];
+          const score = latest?.summary?.score;
           const tr = document.createElement('tr');
           tr.innerHTML = `
             <td>${user.email}</td>
-            <td><span class="role-badge ${user.role}">${user.role}</span></td>
-            <td><span class="status-badge ${user.is_active ? 'active' : 'inactive'}">${user.is_active ? 'Active' : 'Inactive'}</span></td>
-            <td>${formatDate(user.created_at)}</td>
+            <td>${scoreBadge(score)}</td>
+            <td>${latest ? formatDate(latest.created_at) : '—'}</td>
             <td>${user.last_sign_in_at ? formatDate(user.last_sign_in_at) : 'Never'}</td>
             <td>
               <button class="btn-icon-only" title="View scans" data-user-id="${user.id}" data-user-email="${user.email}">
@@ -274,6 +373,8 @@ export function createAdminDashboard(onLogout) {
   }
 
   let allScans = [];
+  let viewScans = null; // null = all scans; otherwise a per-user filtered list
+  let usersById = {};   // userId → profile (for showing account email on scans)
   async function loadScans() {
     const loading = container.querySelector('#scans-loading');
     const empty = container.querySelector('#scans-empty');
@@ -286,8 +387,9 @@ export function createAdminDashboard(onLogout) {
 
     try {
       allScans = await getAllScans();
+      viewScans = null;
       tabBtn.textContent = `All Scans (${allScans.length})`;
-      renderScans(allScans);
+      renderScans();
     } catch (err) {
       console.error('Failed to load scans:', err);
       empty.textContent = 'Failed to load scans';
@@ -297,9 +399,24 @@ export function createAdminDashboard(onLogout) {
     }
   }
 
-  function renderScans(scans) {
-    const tbody = container.querySelector('#scans-table tbody');
+  function renderScans() {
+    const table = container.querySelector('#scans-table');
+    const hideUser = viewScans !== null;
+    table.classList.toggle('hide-user-col', hideUser);
+    // Inline styles too — belt and suspenders vs CSS specificity issues
+    const firstTh = table.querySelector('thead th');
+    if (firstTh) firstTh.style.display = hideUser ? 'none' : '';
+    const tbody = table.querySelector('tbody');
     tbody.innerHTML = '';
+    updateSortIndicators();
+
+    const scans = (viewScans ?? allScans).slice().sort((a, b) => {
+      const va = sortValue(a, sortKey);
+      const vb = sortValue(b, sortKey);
+      if (va < vb) return -sortDir;
+      if (va > vb) return sortDir;
+      return 0;
+    });
 
     if (scans.length === 0) {
       container.querySelector('#scans-empty').style.display = 'block';
@@ -310,7 +427,7 @@ export function createAdminDashboard(onLogout) {
       const summary = scan.summary || {};
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td>${scan.user_name || 'Unknown'} (${scan.user_id?.substring(0, 8)})</td>
+        <td>${usersById[scan.user_id]?.email || scan.user_name || 'Unknown'}</td>
         <td>${scan.computer_name || 'Unknown'}</td>
         <td>${scan.tool_version || '1.0.0'}</td>
         <td>${formatDuration(scan.duration_ms)}</td>
@@ -318,22 +435,56 @@ export function createAdminDashboard(onLogout) {
         <td><span class="count-badge failed">${summary.failed || 0}</span></td>
         <td><span class="count-badge warning">${summary.warnings || 0}</span></td>
         <td><span class="count-badge critical">${summary.critical || 0}</span></td>
+        <td>${scoreBadge(summary.score)}</td>
         <td>${formatDate(scan.created_at)}</td>
+        <td><button class="btn-report" title="Download full report">⬇ Report</button></td>
       `;
+      if (hideUser) tr.children[0].style.display = 'none';
+      tr.querySelector('.btn-report').addEventListener('click', (e) => downloadReport(scan, e.currentTarget));
       tbody.appendChild(tr);
     });
   }
 
-  function filterScansByUser(userId, userEmail) {
-    container.querySelector('[data-tab="scans"]').click();
-    const filtered = allScans.filter(s => s.user_id === userId);
-    renderScans(filtered);
-    container.querySelector('#tab-scans .admin-tab-btn').textContent = `Scans for ${userEmail} (${filtered.length})`;
+  // Download a stored scan as a full HTML report (same generator as the main app)
+  async function downloadReport(scan, btn) {
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '…';
+    try {
+      const scanResult = {
+        timestamp: scan.created_at,
+        computer_name: scan.computer_name || 'Unknown',
+        user_name: usersById[scan.user_id]?.email || scan.user_name || 'Unknown',
+        tool_version: scan.tool_version || '1.0.0',
+        duration_ms: scan.duration_ms || 0,
+        checks: scan.checks || [],
+        summary: scan.summary || {},
+      };
+      const path = await invoke('save_report', { scanResult });
+      btn.textContent = '✓ Saved';
+      btn.title = path;
+      setTimeout(() => { btn.textContent = original; btn.disabled = false; btn.title = 'Download full report'; }, 2500);
+    } catch (err) {
+      btn.textContent = '✗ Error';
+      btn.title = String(err);
+      setTimeout(() => { btn.textContent = original; btn.disabled = false; btn.title = 'Download full report'; }, 3000);
+    }
   }
 
-  // Initial load
-  loadUsers();
-  loadScans();
+  function filterScansByUser(userId, userEmail) {
+    container.querySelector('[data-tab="scans"]').click();
+    viewScans = allScans.filter(s => s.user_id === userId);
+    container.querySelector('[data-tab="scans"]').textContent = `Scans for ${userEmail} (${viewScans.length})`;
+    renderScans();
+  }
 
-  return { container, refresh: () => { loadUsers(); loadScans(); } };
+  // Initial load — scans first so the Users tab can show each user's latest scan;
+  // re-render scans after users load so the User column can show account emails
+  (async () => {
+    await loadScans();
+    await loadUsers();
+    renderScans();
+  })();
+
+  return { container, refresh: async () => { await loadScans(); await loadUsers(); renderScans(); } };
 }

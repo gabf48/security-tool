@@ -94,6 +94,7 @@ pub fn run() {
             // Admin
             commands::admin_get_users,
             // Gmail audit
+            commands::gmail_set_user,
             commands::gmail_set_client_id,
             commands::gmail_get_client_id,
             commands::gmail_status,
@@ -242,6 +243,11 @@ mod commands {
     }
 
     // ===== GMAIL AUDIT COMMANDS =====
+    #[tauri::command]
+    pub fn gmail_set_user(user_id: String) {
+        gmail::set_current_user(&user_id);
+    }
+
     #[tauri::command]
     pub fn gmail_set_client_id(client_id: String) -> std::result::Result<(), String> {
         gmail::set_client_id(&client_id)
