@@ -746,7 +746,29 @@ class SecurityScannerApp {
         }
 
         const statusIcon = { passed: '✅', failed: '❌', warning: '⚠️', skipped: '⏭️', error: '🔴' };
-        list.innerHTML = checks.map(check => {
+
+        // Group checks into categories by id
+        const CATEGORIES = [
+            { id: 'system', label: '🖥️ System & Windows', ids: ['windows_updates', 'bitlocker', 'secureboot', 'uac', 'defender', 'services', 'registry', 'wifi', 'account_hardening', 'smartscreen', 'autorun'] },
+            { id: 'network', label: '🌐 Network & Sharing', ids: ['firewall', 'smbv1', 'smb_hardening', 'rdp', 'ntlm', 'listening_ports'] },
+            { id: 'policy', label: '📋 Policies & Audit', ids: ['audit', 'passwords'] },
+            { id: 'threats', label: '🛡️ Malware & Suspicious Activity', ids: ['suspicious_files', 'hidden_persistence'] },
+            { id: 'browser', label: '🌍 Browser Data', ids: ['browsers', 'bookmarks'] },
+            { id: 'email', label: '📧 Email Security (Gmail)', ids: ['gmail'] },
+        ];
+        const idToCategory = {};
+        CATEGORIES.forEach(cat => cat.ids.forEach(cid => { idToCategory[cid] = cat.id; }));
+
+        this.categoryOpen = this.categoryOpen || {};
+        const grouped = CATEGORIES.map(cat => ({
+            ...cat,
+            checks: checks.filter(c => idToCategory[c.id] === cat.id),
+        }));
+        const known = new Set(CATEGORIES.flatMap(c => c.ids));
+        const others = checks.filter(c => !known.has(c.id));
+        if (others.length) grouped.push({ id: 'other', label: '📦 Other Checks', checks: others });
+
+        const renderCheckItem = (check) => {
             const sev = (check.severity || 'Info').toLowerCase();
             const showSeverity = check.status !== 'passed' && sev !== 'info';
             const snippet = check.status === 'passed'
@@ -769,7 +791,49 @@ class SecurityScannerApp {
                     ${check.remediation ? `<div class="check-item-remediation"><strong>Fix:</strong> ${check.remediation}</div>` : ''}
                 </div>
             </div>`;
-        }).join('');
+        };
+
+        list.innerHTML = grouped
+            .filter(cat => cat.checks.length > 0)
+            .map(cat => {
+                const failed = cat.checks.filter(c => c.status === 'failed' || c.status === 'error').length;
+                const warned = cat.checks.filter(c => c.status === 'warning').length;
+                const badges = [
+                    failed ? `<span class="check-cat-badge bad">${failed} failed</span>` : '',
+                    warned ? `<span class="check-cat-badge warn">${warned} warning${warned > 1 ? 's' : ''}</span>` : '',
+                ].join('');
+                // While filtering/searching, categories are force-open
+                const filtering = !!(this.resultFilter || this.searchQuery);
+                const open = filtering || this.categoryOpen[cat.id] !== false;
+                return `
+                <div class="check-category" data-cat="${cat.id}">
+                    <div class="check-category-header" role="button" tabindex="0">
+                        <span class="check-category-chevron">${open ? '▾' : '▸'}</span>
+                        <span class="check-category-label">${cat.label}</span>
+                        <span class="check-category-count">${cat.checks.length} check${cat.checks.length > 1 ? 's' : ''}</span>
+                        ${badges}
+                    </div>
+                    <div class="check-category-body" style="display: ${open ? 'block' : 'none'};">
+                        ${cat.checks.map(renderCheckItem).join('')}
+                    </div>
+                </div>`;
+            }).join('');
+
+        list.querySelectorAll('.check-category-header').forEach(header => {
+            const toggle = () => {
+                const cat = header.parentElement;
+                const body = cat.querySelector('.check-category-body');
+                const chevron = header.querySelector('.check-category-chevron');
+                const open = body.style.display !== 'none';
+                body.style.display = open ? 'none' : 'block';
+                chevron.textContent = open ? '▸' : '▾';
+                this.categoryOpen[cat.dataset.cat] = open ? false : true;
+            };
+            header.addEventListener('click', toggle);
+            header.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+            });
+        });
 
         list.querySelectorAll('.check-item-header').forEach(header => {
             const toggle = () => {

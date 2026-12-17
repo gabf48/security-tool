@@ -1446,3 +1446,61 @@ body::after {
     background: rgba(255, 255, 255, 0.02);
     border-radius: 0 6px 6px 0;
 }
+
+/* ---- Check categories (collapsible groups) ---- */
+.check-category {
+    margin-bottom: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+.check-category-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--bg-secondary);
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.15s ease;
+}
+.check-category-header:hover {
+    background: var(--bg-tertiary);
+}
+.check-category-chevron {
+    color: var(--text-secondary);
+    font-size: 12px;
+    width: 14px;
+    flex-shrink: 0;
+}
+.check-category-label {
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--text-primary);
+    flex: 1;
+}
+.check-category-count {
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+.check-cat-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 10px;
+}
+.check-cat-badge.bad {
+    background: rgba(255, 92, 124, 0.15);
+    color: #ff5c7c;
+}
+.check-cat-badge.warn {
+    background: rgba(255, 196, 0, 0.15);
+    color: #ffc400;
+}
+.check-category-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    background: var(--bg-primary, transparent);
+}
