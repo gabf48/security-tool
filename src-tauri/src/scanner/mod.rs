@@ -18,6 +18,8 @@ pub mod autorun;
 pub mod ntlm;
 pub mod ports;
 pub mod bookmarks;
+pub mod hidden_persistence;
+pub mod suspicious_files;
 pub mod browsers;
 
 use crate::config::ScanConfig;
@@ -144,6 +146,12 @@ impl Scanner {
         }
         if config.check_bookmarks {
             tasks.push(("bookmarks", "Bookmark Safety", Box::pin(bookmarks::check())));
+        }
+        if config.check_suspicious_files {
+            tasks.push(("suspicious_files", "Suspicious Files", Box::pin(suspicious_files::check())));
+        }
+        if config.check_hidden_persistence {
+            tasks.push(("hidden_persistence", "Hidden Persistence", Box::pin(hidden_persistence::check())));
         }
 
         let gmail_connected = crate::gmail::is_connected();

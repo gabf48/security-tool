@@ -207,6 +207,8 @@ class SecurityScannerApp {
         document.getElementById('chkListeningPorts').checked = config.scan.check_listening_ports ?? true;
         document.getElementById('chkBrowsers').checked = config.scan.check_browsers ?? true;
         document.getElementById('chkBookmarks').checked = config.scan.check_bookmarks ?? true;
+        document.getElementById('chkSuspiciousFiles').checked = config.scan.check_suspicious_files ?? true;
+        document.getElementById('chkHiddenPersistence').checked = config.scan.check_hidden_persistence ?? true;
 
         // Email config
         document.getElementById('chkEmailEnabled').checked = config.email.enabled;
@@ -909,6 +911,8 @@ class SecurityScannerApp {
                 check_listening_ports: document.getElementById('chkListeningPorts').checked,
                 check_browsers: document.getElementById("chkBrowsers").checked,
                 check_bookmarks: document.getElementById("chkBookmarks").checked,
+                check_suspicious_files: document.getElementById("chkSuspiciousFiles").checked,
+                check_hidden_persistence: document.getElementById("chkHiddenPersistence").checked,
             },
             updater: {
                 github_repo: document.getElementById('txtGithubRepo').value,

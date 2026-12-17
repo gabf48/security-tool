@@ -63,6 +63,10 @@ pub struct ScanConfig {
     pub check_browsers: bool,
     #[serde(default = "default_true")]
     pub check_bookmarks: bool,
+    #[serde(default = "default_true")]
+    pub check_suspicious_files: bool,
+    #[serde(default = "default_true")]
+    pub check_hidden_persistence: bool,
 }
 
 fn default_true() -> bool {
@@ -112,6 +116,8 @@ impl Default for AppConfig {
                 check_listening_ports: true,
                 check_browsers: true,
                 check_bookmarks: true,
+                check_suspicious_files: true,
+                check_hidden_persistence: true,
             },
             updater: UpdaterConfig {
                 github_repo: "yourorg/security-tool".to_string(),
