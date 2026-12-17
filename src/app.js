@@ -805,9 +805,10 @@ class SecurityScannerApp {
                     failed ? `<span class="check-cat-badge bad">${failed} failed</span>` : '',
                     warned ? `<span class="check-cat-badge warn">${warned} warning${warned > 1 ? 's' : ''}</span>` : '',
                 ].join('');
-                // While filtering/searching, categories are force-open
+                // While filtering/searching, categories are force-open;
+                // otherwise they are collapsed by default until clicked
                 const filtering = !!(this.resultFilter || this.searchQuery);
-                const open = filtering || this.categoryOpen[cat.id] !== false;
+                const open = filtering || this.categoryOpen[cat.id] === true;
                 return `
                 <div class="check-category" data-cat="${cat.id}">
                     <div class="check-category-header" role="button" tabindex="0">
