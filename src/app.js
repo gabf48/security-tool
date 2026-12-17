@@ -754,18 +754,21 @@ class SecurityScannerApp {
             { id: 'policy', label: '📋 Policies & Audit', ids: ['audit', 'passwords'] },
             { id: 'threats', label: '🛡️ Malware & Suspicious Activity', ids: ['suspicious_files', 'hidden_persistence'] },
             { id: 'browser', label: '🌍 Browser Data', ids: ['browsers', 'bookmarks'] },
-            { id: 'email', label: '📧 Email Security (Gmail)', ids: ['gmail'] },
+            { id: 'email', label: '📧 Email Security (Gmail)', ids: ['gmail'], prefix: 'gmail' },
         ];
         const idToCategory = {};
         CATEGORIES.forEach(cat => cat.ids.forEach(cid => { idToCategory[cid] = cat.id; }));
 
         this.categoryOpen = this.categoryOpen || {};
+        const inCategory = (c, cat) => cat.prefix
+            ? c.id.startsWith(cat.prefix)
+            : idToCategory[cat.id] === c.id;
         const grouped = CATEGORIES.map(cat => ({
             ...cat,
-            checks: checks.filter(c => idToCategory[c.id] === cat.id),
+            checks: checks.filter(c => inCategory(c, cat)),
         }));
         const known = new Set(CATEGORIES.flatMap(c => c.ids));
-        const others = checks.filter(c => !known.has(c.id));
+        const others = checks.filter(c => !known.has(c.id) && !c.id.startsWith('gmail'));
         if (others.length) grouped.push({ id: 'other', label: '📦 Other Checks', checks: others });
 
         const renderCheckItem = (check) => {

@@ -1504,3 +1504,6 @@ body::after {
     padding: 8px;
     background: var(--bg-primary, transparent);
 }
+
+/* fix: categories must not shrink inside the fixed-height flex list */
+.check-category { flex-shrink: 0; }
