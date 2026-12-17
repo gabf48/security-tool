@@ -762,7 +762,7 @@ class SecurityScannerApp {
         this.categoryOpen = this.categoryOpen || {};
         const inCategory = (c, cat) => cat.prefix
             ? c.id.startsWith(cat.prefix)
-            : idToCategory[cat.id] === c.id;
+            : idToCategory[c.id] === cat.id;
         const grouped = CATEGORIES.map(cat => ({
             ...cat,
             checks: checks.filter(c => inCategory(c, cat)),
