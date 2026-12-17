@@ -401,6 +401,27 @@ async fn api_get(client: &reqwest::Client, url: &str, token: &str) -> Result<Opt
     Ok(None)
 }
 
+/// DNS lookup via DNS-over-HTTPS (dns.google). Returns raw record data strings.
+/// Never panics: lookup failures come back as an empty list.
+async fn dns_lookup(client: &reqwest::Client, name: &str, rtype: &str) -> Vec<String> {
+    let url = format!("https://dns.google/resolve?name={}&type={}", percent_encode(name), rtype);
+    let v: Option<serde_json::Value> = match client.get(&url).send().await {
+        Ok(r) if r.status().is_success() => r.json().await.ok(),
+        _ => None,
+    };
+    match v {
+        Some(v) => v["Answer"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x["data"].as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        None => Vec::new(),
+    }
+}
+
 /// Normalize PowerShell/Gmail-style single object vs array JSON.
 fn as_array(v: &serde_json::Value, key: &str) -> Vec<serde_json::Value> {
     match &v[key] {
@@ -660,6 +681,104 @@ pub async fn audit() -> Result<GmailAuditReport, String> {
                 detail: "Account cannot be recovered if access is lost — add recovery options at myaccount.google.com/signinoptions/recovery".to_string(),
             });
             worst = worst.max(1);
+        }
+    }
+
+    // 3e. Vacation responder (auto-reply) — classic takeover pattern
+    if let Ok(Some(v)) = api_get(&client, &format!("{}/settings/vacation", API), &token).await {
+        if v["enableAutoReply"].as_bool().unwrap_or(false) {
+            let subject = v["responseBodySubject"].as_str().unwrap_or("");
+            findings.push(Finding {
+                severity: "high".to_string(),
+                title: "Vacation responder (auto-reply) enabled".to_string(),
+                detail: format!(
+                    "Auto-reply is ON{} — an enabled vacation responder is a known account-takeover pattern (replies get redirected to the attacker); verify and disable at Gmail > Settings > Vacation responder",
+                    if subject.is_empty() { String::new() } else { format!(" (subject: \"{}\")", subject) }
+                ),
+            });
+            worst = worst.max(2);
+        }
+    }
+
+    // 3f. Drafts count (metadata only — draft contents are never read)
+    if let Ok(Some(d)) = api_get(&client, &format!("{}/drafts?maxResults=500", API), &token).await {
+        let n = as_array(&d, "drafts").len();
+        if n >= 10 {
+            findings.push(Finding {
+                severity: "medium".to_string(),
+                title: format!("{} drafts present", n),
+                detail: "Unexpectedly many drafts can indicate attacker-prepared mail. Draft contents are NOT inspected (privacy) — review them manually in Gmail".to_string(),
+            });
+            worst = worst.max(1);
+        } else if n > 0 {
+            findings.push(Finding {
+                severity: "info".to_string(),
+                title: format!("{} draft(s) present", n),
+                detail: "Draft contents are not inspected (privacy). Unexpected drafts may indicate attacker-prepared mail".to_string(),
+            });
+        }
+    }
+
+    // 3g. Domain email authentication (SPF/DKIM/DMARC/MX) via DNS-over-HTTPS
+    let domain = email.rsplit('@').next().unwrap_or("").trim().to_lowercase();
+    let personal_domain = domain.is_empty() || domain == "gmail.com" || domain == "googlemail.com";
+    if !personal_domain {
+        let mx = dns_lookup(&client, &domain, "MX").await;
+        let spf = dns_lookup(&client, &domain, "TXT")
+            .await
+            .iter()
+            .any(|r| r.to_lowercase().contains("v=spf1"));
+        let dmarc = dns_lookup(&client, &format!("_dmarc.{}", domain), "TXT")
+            .await
+            .iter()
+            .any(|r| r.to_lowercase().contains("v=dmarc1"));
+        let mut dkim = false;
+        for selector in ["google", "selector1", "selector2", "default", "selector", "k1", "dkim"] {
+            if dns_lookup(&client, &format!("{}._domainkey.{}", selector, domain), "TXT")
+                .await
+                .iter()
+                .any(|r| r.contains("v=DKIM1"))
+            {
+                dkim = true;
+                break;
+            }
+        }
+        if mx.is_empty() {
+            findings.push(Finding {
+                severity: "info".to_string(),
+                title: "No MX records for domain".to_string(),
+                detail: format!("{} has no mail exchanger records — the domain may not receive mail at all", domain),
+            });
+        }
+        if !spf {
+            findings.push(Finding {
+                severity: "medium".to_string(),
+                title: "SPF record missing".to_string(),
+                detail: format!("No SPF record for {} — anyone can send mail claiming to be from this domain", domain),
+            });
+            worst = worst.max(1);
+        }
+        if !dmarc {
+            findings.push(Finding {
+                severity: "medium".to_string(),
+                title: "DMARC record missing".to_string(),
+                detail: format!("No DMARC policy for {} — receiving servers get no instructions about spoofed mail from this domain", domain),
+            });
+            worst = worst.max(1);
+        }
+        if !dkim {
+            findings.push(Finding {
+                severity: "info".to_string(),
+                title: "DKIM signature not detected".to_string(),
+                detail: format!("No DKIM record found under common selectors for {} — signed mail cannot be verified (a non-standard selector may be in use)", domain),
+            });
+        }
+        if spf && dmarc && dkim {
+            findings.push(Finding {
+                severity: "info".to_string(),
+                title: "Domain email authentication OK".to_string(),
+                detail: format!("SPF, DKIM and DMARC records are all present for {}", domain),
+            });
         }
     }
 
@@ -1001,6 +1120,142 @@ pub async fn audit_checks() -> Vec<CheckResult> {
             None,
         ));
     }
+
+    // 5b. Vacation responder (auto-reply hijack pattern)
+    if let Some(f) = find("vacation responder") {
+        out.push(mk(
+            "gmail_vacation",
+            "Gmail: Vacation Responder",
+            "Auto-reply enabled — classic account-takeover pattern",
+            CheckStatus::Failed,
+            Severity::High,
+            format!("{} — {}", report.email, f.detail),
+            Some("Disable at Gmail > Settings > Vacation responder (or myaccount.google.com), then change your password"),
+        ));
+    } else {
+        out.push(mk(
+            "gmail_vacation",
+            "Gmail: Vacation Responder",
+            "Auto-reply enabled — classic account-takeover pattern",
+            CheckStatus::Passed,
+            Severity::Info,
+            format!("{} — vacation responder (auto-reply) is disabled", report.email),
+            None,
+        ));
+    }
+
+    // 5c. Drafts (count only — contents never read)
+    let drafts_findings: Vec<&Finding> = report
+        .findings
+        .iter()
+        .filter(|f| f.title.to_lowercase().contains("draft"))
+        .collect();
+    if drafts_findings.iter().any(|f| f.severity == "medium") {
+        let detail = drafts_findings.iter().map(|f| f.detail.clone()).collect::<Vec<_>>().join("\n");
+        out.push(mk(
+            "gmail_drafts",
+            "Gmail: Drafts Review",
+            "Attacker-prepared mail left as drafts",
+            CheckStatus::Warning,
+            Severity::Medium,
+            format!("{} — {}", report.email, detail),
+            Some("Review and delete unexpected drafts in Gmail > Drafts"),
+        ));
+    } else if let Some(f) = drafts_findings.first() {
+        out.push(mk(
+            "gmail_drafts",
+            "Gmail: Drafts Review",
+            "Attacker-prepared mail left as drafts",
+            CheckStatus::Passed,
+            Severity::Info,
+            format!("{} — {}", report.email, f.detail),
+            None,
+        ));
+    } else {
+        out.push(mk(
+            "gmail_drafts",
+            "Gmail: Drafts Review",
+            "Attacker-prepared mail left as drafts",
+            CheckStatus::Passed,
+            Severity::Info,
+            format!("{} — no drafts in the mailbox", report.email),
+            None,
+        ));
+    }
+
+    // 5d. Domain email authentication (SPF/DKIM/DMARC) — only for company domains
+    let email_domain = report.email.rsplit('@').next().unwrap_or("").to_lowercase();
+    let personal_domain = email_domain.is_empty() || email_domain == "gmail.com" || email_domain == "googlemail.com";
+    if personal_domain {
+        out.push(mk(
+            "gmail_dns",
+            "Gmail: Email Authentication (DNS)",
+            "SPF/DKIM/DMARC records protect the domain from spoofing",
+            CheckStatus::Passed,
+            Severity::Info,
+            format!("{} — personal Gmail account; DNS authentication is managed by Google", report.email),
+            None,
+        ));
+    } else {
+        let dns_findings: Vec<&Finding> = report
+            .findings
+            .iter()
+            .filter(|f| {
+                let t = f.title.to_lowercase();
+                t.contains("spf") || t.contains("dmarc") || t.contains("dkim") || t.contains("mx record")
+            })
+            .collect();
+        if dns_findings.is_empty() {
+            out.push(mk(
+                "gmail_dns",
+                "Gmail: Email Authentication (DNS)",
+                "SPF/DKIM/DMARC records protect the domain from spoofing",
+                CheckStatus::Skipped,
+                Severity::Info,
+                format!("{} — DNS lookup unavailable (offline?)", report.email),
+                None,
+            ));
+        } else if dns_findings.iter().any(|f| f.severity == "medium") {
+            let detail = dns_findings.iter().map(|f| format!("{} — {}", f.title, f.detail)).collect::<Vec<_>>().join("\n");
+            out.push(mk(
+                "gmail_dns",
+                "Gmail: Email Authentication (DNS)",
+                "SPF/DKIM/DMARC records protect the domain from spoofing",
+                CheckStatus::Warning,
+                Severity::High,
+                format!("{} — {}", report.email, detail),
+                Some("Ask your email/IT provider to publish SPF, DKIM and DMARC records for this domain — without them anyone can send mail as @yourdomain"),
+            ));
+        } else {
+            let detail = dns_findings.iter().map(|f| format!("{} — {}", f.title, f.detail)).collect::<Vec<_>>().join("\n");
+            out.push(mk(
+                "gmail_dns",
+                "Gmail: Email Authentication (DNS)",
+                "SPF/DKIM/DMARC records protect the domain from spoofing",
+                CheckStatus::Passed,
+                Severity::Info,
+                format!("{} — {}", report.email, detail),
+                None,
+            ));
+        }
+    }
+
+    // 6. Third-party app access — Google exposes no public API for this list,
+    // so this is a guided manual check (surfaced in the scan, not auto-verified)
+    out.push(mk(
+        "gmail_third_party",
+        "Gmail: Third-Party App Access",
+        "Websites and apps connected to this Google account (OAuth grants)",
+        CheckStatus::Skipped,
+        Severity::Info,
+        format!(
+            "{} — Google does not allow automated verification of this list. \
+             Check it manually at myaccount.google.com/permissions (Security > Third-party apps with access). \
+             Revoke any app you do not recognize.",
+            report.email
+        ),
+        Some("Open myaccount.google.com/permissions, review every connected app, revoke unknown ones, and keep 2-Step Verification enabled on all of them"),
+    ));
 
     out
 }

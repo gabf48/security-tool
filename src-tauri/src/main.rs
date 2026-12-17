@@ -125,8 +125,11 @@ mod commands {
     use tauri::State;
 
     #[tauri::command]
-    pub async fn start_scan(state: State<'_, AppState>) -> Result<ScanResult, String> {
-        let result = state.scanner.run_full_scan().await.map_err(|e| e.to_string())?;
+    pub async fn start_scan(
+        state: State<'_, AppState>,
+        app: tauri::AppHandle,
+    ) -> Result<ScanResult, String> {
+        let result = state.scanner.run_full_scan(&app).await.map_err(|e| e.to_string())?;
 
         // Auto-send email report after scan if enabled in config
         let email_enabled = { state.config.lock().await.email.enabled };
@@ -177,7 +180,9 @@ mod commands {
     #[tauri::command]
     pub async fn save_config(config: AppConfig, state: State<'_, AppState>) -> Result<(), String> {
         config.save().map_err(|e| e.to_string())?;
-        *state.config.lock().await = config;
+        *state.config.lock().await = config.clone();
+        state.scanner.update_config(config.scan).await;
+        state.reporter.update_config(config.email).await;
         Ok(())
     }
 

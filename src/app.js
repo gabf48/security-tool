@@ -13,6 +13,7 @@ class SecurityScannerApp {
         this.displayedResult = null;
         this.resultFilter = null;
         this.searchQuery = '';
+        this.checkDurations = {};
         this.logFile = null;
         this.adminDashboard = null;
         this.unsubscribeAuth = null;
@@ -204,6 +205,7 @@ class SecurityScannerApp {
         document.getElementById('chkAutoRun').checked = config.scan.check_autorun ?? true;
         document.getElementById('chkNtlm').checked = config.scan.check_ntlm ?? true;
         document.getElementById('chkListeningPorts').checked = config.scan.check_listening_ports ?? true;
+        document.getElementById('chkBrowsers').checked = config.scan.check_browsers ?? true;
 
         // Email config
         document.getElementById('chkEmailEnabled').checked = config.email.enabled;
@@ -298,6 +300,11 @@ class SecurityScannerApp {
         // Settings save/cancel
         document.getElementById('settingsSave').addEventListener('click', () => this.saveSettings());
         document.getElementById('settingsCancel').addEventListener('click', () => this.hideModal('settingsModal'));
+
+        // Scan Options: select/deselect all checks
+        const scanChecks = () => document.querySelectorAll('#tab-scan input[type="checkbox"]');
+        document.getElementById('selectAllChecks').addEventListener('click', () => scanChecks().forEach(cb => cb.checked = true));
+        document.getElementById('deselectAllChecks').addEventListener('click', () => scanChecks().forEach(cb => cb.checked = false));
 
         // Test email
         document.getElementById('testEmailBtn').addEventListener('click', () => this.testEmail());
@@ -523,49 +530,64 @@ class SecurityScannerApp {
         document.getElementById('progressText').textContent = 'Initializing scan...';
         document.getElementById('progressDetails').textContent = '';
 
-        // Simulate progress updates
-        const progressSteps = [
-            { pct: 10, text: 'Checking Windows Updates...' },
-            { pct: 20, text: 'Checking BitLocker...' },
-            { pct: 30, text: 'Checking Windows Defender...' },
-            { pct: 40, text: 'Checking Firewall...' },
-            { pct: 50, text: 'Checking UAC...' },
-            { pct: 60, text: 'Checking SMBv1...' },
-            { pct: 70, text: 'Checking Services...' },
-            { pct: 80, text: 'Checking Audit Policy...' },
-            { pct: 90, text: 'Checking Password Policy...' },
-            { pct: 92, text: 'Checking Registry Hardening...' },
-            { pct: 94, text: 'Checking RDP Exposure...' },
-            { pct: 96, text: 'Checking Secure Boot & TPM...' },
-            { pct: 97, text: 'Checking SMB Hardening...' },
-            { pct: 98, text: 'Checking Wi-Fi Security...' },
-            { pct: 99, text: 'Checking Account Hardening...' },
-            { pct: 99.2, text: 'Checking SmartScreen...' },
-            { pct: 99.4, text: 'Checking AutoRun & AutoPlay...' },
-            { pct: 99.6, text: 'Checking NTLM authentication...' },
-            { pct: 99.8, text: 'Checking listening ports...' },
-            { pct: 100, text: 'Finalizing results...' },
-        ];
+        // Live scan terminal: timestamped lines as each check starts/finishes
+        const terminal = document.getElementById('scanTerminal');
+        terminal.innerHTML = '';
+        const addTermLine = (text, cls) => {
+            const line = document.createElement('div');
+            line.className = 'st-line ' + (cls || 'st-dim');
+            line.textContent = `[${new Date().toTimeString().slice(0, 8)}] ${text}`;
+            terminal.appendChild(line);
+            terminal.scrollTop = terminal.scrollHeight;
+        };
+        const statusIcons = { passed: '✓', failed: '✗', warning: '⚠', skipped: '⏭', error: '✖' };
 
-        let stepIndex = 0;
-        const progressInterval = setInterval(() => {
-            if (stepIndex < progressSteps.length) {
-                const step = progressSteps[stepIndex];
-                document.getElementById('progressFill').style.width = `${step.pct}%`;
-                document.getElementById('progressText').textContent = step.text;
-                stepIndex++;
-            } else {
-                clearInterval(progressInterval);
+        // Immediate boot lines so the terminal is alive from the first moment
+        addTermLine('security scan engine initializing...', 'st-dim');
+        addTermLine('loading security modules (defender, firewall, bitlocker, uac, smb, ...)', 'st-dim');
+
+        // Real progress: Rust emits 'scan-progress' events when each check
+        // starts and finishes. Every event carries `total`, so a missed
+        // event never breaks the counter. The listener is registered in
+        // parallel with the scan and can never block or fail the scan.
+        const progressFill = document.getElementById('progressFill');
+        const progressText = document.getElementById('progressText');
+        let scanTotal = 0;
+        const progressListener = listen('scan-progress', (e) => {
+            const p = e.payload || {};
+            if (p.total > 0) scanTotal = p.total;
+            if (p.phase === 'total') {
+                addTermLine(`scan started — ${p.total} checks`, 'st-dim');
+            } else if (p.phase === 'start') {
+                progressText.textContent = `Checking ${p.name}...`;
+                addTermLine(`⟳ checking ${p.name}`, 'st-run');
+            } else if (p.phase === 'done') {
+                if (p.id && p.elapsed_ms != null) {
+                    this.checkDurations[p.id] = p.elapsed_ms;
+                }
+                const done = scanTotal > 0 ? Math.min(p.done || 0, scanTotal) : (p.done || 0);
+                if (scanTotal > 0) {
+                    progressFill.style.width = `${Math.round((done / scanTotal) * 100)}%`;
+                }
+                progressText.textContent = `${done}/${scanTotal} checks done — ${p.name}`;
+                const icon = statusIcons[p.status] || '•';
+                const dur = p.elapsed_ms != null ? ` (${(p.elapsed_ms / 1000).toFixed(1)}s)` : '';
+                addTermLine(`${icon} ${p.name} — ${(p.status || 'info').toUpperCase()}${dur}`, `st-${p.status || 'info'}`);
             }
-        }, 300);
+        }).catch((err) => {
+            console.warn('scan-progress listener unavailable:', err);
+            addTermLine(`live progress unavailable: ${err}`, 'st-warning');
+            return null;
+        });
 
         try {
             const result = await invoke('start_scan');
             this.currentScanResult = result;
 
-            clearInterval(progressInterval);
-            document.getElementById('progressFill').style.width = '100%';
-            document.getElementById('progressText').textContent = 'Scan complete!';
+            progressFill.style.width = '100%';
+            const secs = (result.duration_ms / 1000).toFixed(1);
+            document.getElementById('progressText').textContent = `Scan complete in ${secs}s!`;
+            addTermLine(`scan finished in ${secs}s — score ${result.summary.score}/100`, 'st-done');
 
             setTimeout(() => {
                 document.getElementById('progressSection').style.display = 'none';
@@ -575,7 +597,7 @@ class SecurityScannerApp {
 
                 // Save scan to Supabase if authenticated
                 this.saveScanToCloud(result);
-            }, 500);
+            }, 1400);
 
             // Determine overall status
             const hasCritical = result.summary.critical > 0;
@@ -591,11 +613,11 @@ class SecurityScannerApp {
             }
 
         } catch (error) {
-            clearInterval(progressInterval);
             document.getElementById('progressSection').style.display = 'none';
             this.updateStatusIndicator('error', 'Scan Failed');
             this.showError('Scan failed: ' + error);
         } finally {
+            progressListener.then((fn) => { if (typeof fn === 'function') fn(); });
             this.scanInProgress = false;
             this.setScanButtonState(true, 'Initiate Scan');
         }
@@ -727,6 +749,8 @@ class SecurityScannerApp {
             const snippet = check.status === 'passed'
                 ? `<span class="check-item-snippet">${check.details || check.description || 'OK'}</span>`
                 : '';
+            const dur = this.checkDurations[check.id];
+            const durText = dur == null ? '' : (dur >= 1000 ? `⏱ ${(dur / 1000).toFixed(1)}s` : `⏱ ${dur}ms`);
             return `
             <div class="check-item ${check.status}">
                 <div class="check-item-header" role="button" tabindex="0">
@@ -738,7 +762,7 @@ class SecurityScannerApp {
                     <span class="check-item-chevron">▸</span>
                 </div>
                 <div class="check-item-body" style="display: none;">
-                    <div class="check-item-details">${check.description ? `<em>${check.description}</em><br>` : ''}${check.details || ''}</div>
+                    <div class="check-item-details">${check.description ? `<em>${check.description}</em><br>` : ''}${check.details || ''}${durText ? ` <span class="check-item-duration">${durText}</span>` : ''}</div>
                     ${check.remediation ? `<div class="check-item-remediation"><strong>Fix:</strong> ${check.remediation}</div>` : ''}
                 </div>
             </div>`;
@@ -882,6 +906,7 @@ class SecurityScannerApp {
                 check_autorun: document.getElementById('chkAutoRun').checked,
                 check_ntlm: document.getElementById('chkNtlm').checked,
                 check_listening_ports: document.getElementById('chkListeningPorts').checked,
+                check_browsers: document.getElementById('chkBrowsers').checked,
             },
             updater: {
                 github_repo: document.getElementById('txtGithubRepo').value,

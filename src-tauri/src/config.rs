@@ -59,6 +59,12 @@ pub struct ScanConfig {
     pub check_autorun: bool,
     pub check_ntlm: bool,
     pub check_listening_ports: bool,
+    #[serde(default = "default_true")]
+    pub check_browsers: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +108,7 @@ impl Default for AppConfig {
                 check_autorun: true,
                 check_ntlm: true,
                 check_listening_ports: true,
+                check_browsers: true,
             },
             updater: UpdaterConfig {
                 github_repo: "yourorg/security-tool".to_string(),

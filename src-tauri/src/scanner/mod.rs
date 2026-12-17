@@ -17,13 +17,42 @@ pub mod smartscreen;
 pub mod autorun;
 pub mod ntlm;
 pub mod ports;
+pub mod browsers;
 
 use crate::config::ScanConfig;
 use crate::error::Result;
 use crate::types::{CheckResult, CheckStatus, ScanResult, ScanSummary, Severity};
 use chrono::Local;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use tauri::Emitter;
 use tokio::sync::Mutex;
+
+type BoxedCheck = Pin<Box<dyn Future<Output = CheckResult> + Send>>;
+
+/// Number of check results the Gmail audit produces (one per audit area).
+const GMAIL_CHECK_COUNT: usize = 11;
+
+/// Progress event emitted to the frontend as `scan-progress`.
+#[derive(Clone, serde::Serialize)]
+pub struct ScanProgress {
+    /// "total" (scan started), "start" (a check began) or "done" (a check finished)
+    pub phase: &'static str,
+    pub name: String,
+    pub done: usize,
+    pub total: usize,
+    /// Check id (matches CheckResult.id in the scan results), on "done" events
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// How long the check took in milliseconds, on "done" events
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<u64>,
+    /// Result status ("passed"/"failed"/"warning"/"skipped"/"error"), on "done" events
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
 
 #[derive(Clone)]
 pub struct Scanner {
@@ -35,76 +64,147 @@ impl Scanner {
         Self { config }
     }
 
-    pub async fn run_full_scan(&self) -> Result<ScanResult> {
+    /// Update the scan options at runtime (called when settings are saved).
+    pub async fn update_config(&self, config: ScanConfig) {
+        *self.config.lock().await = config;
+    }
+
+    pub async fn run_full_scan(&self, app: &tauri::AppHandle) -> Result<ScanResult> {
         let start = std::time::Instant::now();
         let config = self.config.lock().await.clone();
 
         let mut checks = Vec::new();
 
-        // Run all enabled checks in parallel where possible
-        let mut handles = Vec::new();
-
+        // Build the list of enabled checks (label + future), then run them
+        // all in parallel. Each spawned task emits "scan-progress" events so
+        // the frontend can show real progress (X/Y checks done).
+        // Each entry: (check id, display label, future). The id matches the
+        // CheckResult.id values so the frontend can map durations back to rows.
+        let mut tasks: Vec<(&'static str, &'static str, BoxedCheck)> = Vec::new();
         if config.check_windows_updates {
-            handles.push(tokio::spawn(windows_updates::check()));
+            tasks.push(("windows_updates", "Windows Updates", Box::pin(windows_updates::check())));
         }
         if config.check_bitlocker {
-            handles.push(tokio::spawn(bitlocker::check()));
+            tasks.push(("bitlocker", "BitLocker", Box::pin(bitlocker::check())));
         }
         if config.check_defender {
-            handles.push(tokio::spawn(defender::check()));
+            tasks.push(("defender", "Windows Defender", Box::pin(defender::check())));
         }
         if config.check_firewall {
-            handles.push(tokio::spawn(firewall::check()));
+            tasks.push(("firewall", "Firewall", Box::pin(firewall::check())));
         }
         if config.check_uac {
-            handles.push(tokio::spawn(uac::check()));
+            tasks.push(("uac", "UAC", Box::pin(uac::check())));
         }
         if config.check_smbv1 {
-            handles.push(tokio::spawn(smb::check()));
+            tasks.push(("smbv1", "SMBv1", Box::pin(smb::check())));
         }
         if config.check_services {
-            handles.push(tokio::spawn(services::check()));
+            tasks.push(("services", "Services", Box::pin(services::check())));
         }
         if config.check_audit {
-            handles.push(tokio::spawn(audit::check()));
+            tasks.push(("audit", "Audit Policy", Box::pin(audit::check())));
         }
         if config.check_passwords {
-            handles.push(tokio::spawn(passwords::check()));
+            tasks.push(("passwords", "Password Policy", Box::pin(passwords::check())));
         }
         if config.check_registry {
-            handles.push(tokio::spawn(registry::check()));
+            tasks.push(("registry", "Registry Hardening", Box::pin(registry::check())));
         }
         if config.check_rdp {
-            handles.push(tokio::spawn(rdp::check()));
+            tasks.push(("rdp", "RDP Exposure", Box::pin(rdp::check())));
         }
         if config.check_secureboot {
-            handles.push(tokio::spawn(secureboot::check()));
+            tasks.push(("secureboot", "Secure Boot & TPM", Box::pin(secureboot::check())));
         }
         if config.check_smb_hardening {
-            handles.push(tokio::spawn(smb_hardening::check()));
+            tasks.push(("smb_hardening", "SMB Hardening", Box::pin(smb_hardening::check())));
         }
         if config.check_wifi {
-            handles.push(tokio::spawn(wifi::check()));
+            tasks.push(("wifi", "Wi-Fi Security", Box::pin(wifi::check())));
         }
         if config.check_account_hardening {
-            handles.push(tokio::spawn(account_hardening::check()));
+            tasks.push(("account_hardening", "Account Hardening", Box::pin(account_hardening::check())));
         }
         if config.check_smartscreen {
-            handles.push(tokio::spawn(smartscreen::check()));
+            tasks.push(("smartscreen", "SmartScreen", Box::pin(smartscreen::check())));
         }
         if config.check_autorun {
-            handles.push(tokio::spawn(autorun::check()));
+            tasks.push(("autorun", "AutoRun & AutoPlay", Box::pin(autorun::check())));
         }
         if config.check_ntlm {
-            handles.push(tokio::spawn(ntlm::check()));
+            tasks.push(("ntlm", "NTLM Authentication", Box::pin(ntlm::check())));
         }
         if config.check_listening_ports {
-            handles.push(tokio::spawn(ports::check()));
+            tasks.push(("listening_ports", "Listening Ports", Box::pin(ports::check())));
         }
+        if config.check_browsers {
+            tasks.push(("browsers", "Saved Browser Passwords", Box::pin(browsers::check())));
+        }
+
+        let gmail_connected = crate::gmail::is_connected();
+        let total = tasks.len() + if gmail_connected { GMAIL_CHECK_COUNT } else { 0 };
+
+        let _ = app.emit(
+            "scan-progress",
+            ScanProgress { phase: "total", name: String::new(), done: 0, total, id: None, elapsed_ms: None, status: None },
+        );
+
+        let done = Arc::new(AtomicUsize::new(0));
+
+        let mut handles = Vec::new();
+        for (id, name, fut) in tasks {
+            let app = app.clone();
+            let done = done.clone();
+            handles.push(tokio::spawn(async move {
+                let _ = app.emit(
+                    "scan-progress",
+                    ScanProgress { phase: "start", name: name.to_string(), done: done.load(Ordering::SeqCst), total, id: None, elapsed_ms: None, status: None },
+                );
+                let check_start = std::time::Instant::now();
+                let result = fut.await;
+                let elapsed_ms = check_start.elapsed().as_millis() as u64;
+                let status = format!("{:?}", result.status).to_lowercase();
+                let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+                let _ = app.emit(
+                    "scan-progress",
+                    ScanProgress { phase: "done", name: name.to_string(), done: n, total, id: Some(id.to_string()), elapsed_ms: Some(elapsed_ms), status: Some(status) },
+                );
+                result
+            }));
+        }
+
         // Gmail audit runs automatically when a Gmail account is connected
         // (one check per audit area, appended after the system checks)
-        let gmail_handle = if crate::gmail::is_connected() {
-            Some(tokio::spawn(crate::gmail::audit_checks()))
+        let gmail_handle = if gmail_connected {
+            let app = app.clone();
+            let done = done.clone();
+            Some(tokio::spawn(async move {
+                let _ = app.emit(
+                    "scan-progress",
+                    ScanProgress { phase: "start", name: "Gmail Audit".to_string(), done: done.load(Ordering::SeqCst), total, id: None, elapsed_ms: None, status: None },
+                );
+                let gmail_start = std::time::Instant::now();
+                let results = crate::gmail::audit_checks().await;
+                let elapsed_ms = gmail_start.elapsed().as_millis() as u64;
+                let count = results.len();
+                let n = done.fetch_add(count, Ordering::SeqCst) + count;
+                // Worst status across the audit areas, for the live terminal line
+                let status = if results.iter().any(|r| r.status == CheckStatus::Failed) {
+                    "failed".to_string()
+                } else if results.iter().any(|r| r.status == CheckStatus::Warning) {
+                    "warning".to_string()
+                } else if results.iter().all(|r| r.status == CheckStatus::Passed) {
+                    "passed".to_string()
+                } else {
+                    "info".to_string()
+                };
+                let _ = app.emit(
+                    "scan-progress",
+                    ScanProgress { phase: "done", name: "Gmail Audit".to_string(), done: n, total, id: None, elapsed_ms: Some(elapsed_ms), status: Some(status) },
+                );
+                results
+            }))
         } else {
             None
         };

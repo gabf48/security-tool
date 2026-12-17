@@ -575,6 +575,46 @@ body::after {
     white-space: pre-line;
 }
 
+.scan-terminal {
+    margin-top: 14px;
+    background: #05080c;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 10px 12px;
+    height: 180px;
+    overflow-y: auto;
+    font-family: 'Consolas', 'Cascadia Mono', 'Courier New', monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    text-align: left;
+}
+
+.st-line {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.st-dim { color: #5c6b7a; }
+.st-run { color: #4dd0e1; opacity: 0.7; }
+.st-passed { color: #4caf50; }
+.st-failed { color: #ff5c7c; }
+.st-warning { color: #ffc400; }
+.st-skipped { color: #8a93a0; }
+.st-error { color: #ff5c7c; }
+.st-info { color: #4dd0e1; }
+.st-done { color: #00e676; font-weight: 600; }
+
+.check-item-duration {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 10px;
+    background: rgba(0, 229, 255, 0.08);
+    color: var(--info);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
 .check-item-remediation {
     padding: 8px 14px;
     background: rgba(0, 229, 255, 0.05);
@@ -785,6 +825,12 @@ body::after {
     display: flex;
     flex-direction: column;
     gap: 12px;
+}
+
+.scan-options-actions {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
 }
 
 .setting-item {
