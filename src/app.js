@@ -10,6 +10,9 @@ class SecurityScannerApp {
     constructor() {
         this.scanInProgress = false;
         this.currentScanResult = null;
+        this.displayedResult = null;
+        this.resultFilter = null;
+        this.searchQuery = '';
         this.logFile = null;
         this.adminDashboard = null;
         this.unsubscribeAuth = null;
@@ -308,8 +311,11 @@ class SecurityScannerApp {
         document.getElementById('updateClose').addEventListener('click', () => this.hideModal('updateModal'));
 
         // Report actions
-        document.getElementById('viewReportBtn').addEventListener('click', () => this.viewReport());
         document.getElementById('emailReportBtn').addEventListener('click', () => this.emailReport());
+        document.getElementById('checksSearch').addEventListener('input', (e) => {
+            this.searchQuery = e.target.value.trim().toLowerCase();
+            this.renderChecksList();
+        });
         document.getElementById('saveReportBtn').addEventListener('click', () => this.saveReport());
         document.getElementById('reportClose').addEventListener('click', () => this.hideModal('reportModal'));
 
@@ -619,6 +625,11 @@ class SecurityScannerApp {
         const container = document.getElementById('summaryCards');
         const score = result.summary.score ?? 0;
         const scoreInfo = this.scoreInfo(score);
+        this.displayedResult = result;
+        this.resultFilter = null;
+        this.searchQuery = '';
+        const searchInput = document.getElementById('checksSearch');
+        if (searchInput) searchInput.value = '';
         container.innerHTML = `
             <div class="score-banner ${scoreInfo.cls}">
                 <div class="score-ring">
@@ -630,17 +641,113 @@ class SecurityScannerApp {
                     <span class="score-verdict ${scoreInfo.cls}">${scoreInfo.label}</span>
                 </div>
             </div>
-            <div class="summary-card total"><span class="summary-value">${result.summary.total}</span><span class="summary-label">Total</span></div>
-            <div class="summary-card passed"><span class="summary-value">${result.summary.passed}</span><span class="summary-label">Passed</span></div>
-            <div class="summary-card failed"><span class="summary-value">${result.summary.failed}</span><span class="summary-label">Failed</span></div>
-            <div class="summary-card warning"><span class="summary-value">${result.summary.warnings}</span><span class="summary-label">Warnings</span></div>
-            <div class="summary-card critical"><span class="summary-value">${result.summary.critical}</span><span class="summary-label">Critical</span></div>
-            <div class="summary-card high"><span class="summary-value">${result.summary.high}</span><span class="summary-label">High</span></div>
-            <div class="summary-card medium"><span class="summary-value">${result.summary.medium}</span><span class="summary-label">Medium</span></div>
-            <div class="summary-card low"><span class="summary-value">${result.summary.low}</span><span class="summary-label">Low</span></div>
+            <div class="summary-card total" data-filter="all" title="Show all checks"><span class="summary-value">${result.summary.total}</span><span class="summary-label">Total</span></div>
+            <div class="summary-card passed" data-filter="status:passed" title="Show only passed checks"><span class="summary-value">${result.summary.passed}</span><span class="summary-label">Passed</span></div>
+            <div class="summary-card failed" data-filter="status:failed" title="Show only failed checks"><span class="summary-value">${result.summary.failed}</span><span class="summary-label">Failed</span></div>
+            <div class="summary-card warning" data-filter="status:warning" title="Show only warnings"><span class="summary-value">${result.summary.warnings}</span><span class="summary-label">Warnings</span></div>
+            <div class="summary-card critical" data-filter="severity:critical" title="Show only critical issues"><span class="summary-value">${result.summary.critical}</span><span class="summary-label">Critical</span></div>
+            <div class="summary-card high" data-filter="severity:high" title="Show only high issues"><span class="summary-value">${result.summary.high}</span><span class="summary-label">High</span></div>
+            <div class="summary-card medium" data-filter="severity:medium" title="Show only medium issues"><span class="summary-value">${result.summary.medium}</span><span class="summary-label">Medium</span></div>
+            <div class="summary-card low" data-filter="severity:low" title="Show only low issues"><span class="summary-value">${result.summary.low}</span><span class="summary-label">Low</span></div>
         `;
 
+        container.querySelectorAll('.summary-card[data-filter]').forEach(card => {
+            card.addEventListener('click', () => this.applyResultFilter(card.dataset.filter));
+        });
+
+        this.renderChecksList();
         document.getElementById('resultsSummary').style.display = 'block';
+    }
+
+    applyResultFilter(filter) {
+        this.resultFilter = filter === 'all' ? null : filter;
+        document.querySelectorAll('#summaryCards .summary-card').forEach(card => {
+            card.classList.toggle('active', (card.dataset.filter || '') === filter);
+        });
+        this.renderChecksList();
+    }
+
+    renderChecksList() {
+        const list = document.getElementById('checksList');
+        const bar = document.getElementById('checksFilterBar');
+        const result = this.displayedResult;
+        if (!result || !Array.isArray(result.checks)) {
+            list.innerHTML = '';
+            bar.style.display = 'none';
+            return;
+        }
+
+        const all = result.checks;
+        let checks = all;
+        if (this.resultFilter) {
+            const [kind, value] = this.resultFilter.split(':');
+            checks = checks.filter(c => kind === 'status'
+                ? c.status === value
+                : (c.severity || '').toLowerCase() === value);
+        }
+        if (this.searchQuery) {
+            const q = this.searchQuery;
+            checks = checks.filter(c =>
+                (c.name || '').toLowerCase().includes(q) ||
+                (c.description || '').toLowerCase().includes(q) ||
+                (c.details || '').toLowerCase().includes(q) ||
+                (c.remediation || '').toLowerCase().includes(q));
+        }
+
+        if (this.resultFilter || this.searchQuery) {
+            const label = document.querySelector(`#summaryCards .summary-card[data-filter="${this.resultFilter}"] .summary-label`);
+            const parts = [`Showing ${checks.length} of ${all.length} checks`];
+            if (label) parts.push(label.textContent);
+            if (this.searchQuery) parts.push(`matching "${this.searchQuery}"`);
+            bar.style.display = 'flex';
+            bar.innerHTML = `<span>${parts.join(' — ')}</span>`;
+        } else {
+            bar.style.display = 'none';
+            bar.innerHTML = '';
+        }
+
+        if (checks.length === 0) {
+            list.innerHTML = '<div class="checks-empty">No checks match the current filter/search.</div>';
+            return;
+        }
+
+        const statusIcon = { passed: '✅', failed: '❌', warning: '⚠️', skipped: '⏭️', error: '🔴' };
+        list.innerHTML = checks.map(check => {
+            const sev = (check.severity || 'Info').toLowerCase();
+            const showSeverity = check.status !== 'passed' && sev !== 'info';
+            const snippet = check.status === 'passed'
+                ? `<span class="check-item-snippet">${check.details || check.description || 'OK'}</span>`
+                : '';
+            return `
+            <div class="check-item ${check.status}">
+                <div class="check-item-header" role="button" tabindex="0">
+                    <span class="check-item-icon">${statusIcon[check.status] || '•'}</span>
+                    <span class="check-item-name">${check.name}</span>
+                    ${snippet}
+                    ${showSeverity ? `<span class="check-item-severity ${sev}">${check.severity}</span>` : ''}
+                    <span class="check-item-status ${check.status}">${check.status.toUpperCase()}</span>
+                    <span class="check-item-chevron">▸</span>
+                </div>
+                <div class="check-item-body" style="display: none;">
+                    <div class="check-item-details">${check.description ? `<em>${check.description}</em><br>` : ''}${check.details || ''}</div>
+                    ${check.remediation ? `<div class="check-item-remediation"><strong>Fix:</strong> ${check.remediation}</div>` : ''}
+                </div>
+            </div>`;
+        }).join('');
+
+        list.querySelectorAll('.check-item-header').forEach(header => {
+            const toggle = () => {
+                const item = header.parentElement;
+                const body = item.querySelector('.check-item-body');
+                const open = body.style.display !== 'none';
+                body.style.display = open ? 'none' : 'block';
+                header.classList.toggle('expanded', !open);
+            };
+            header.addEventListener('click', toggle);
+            header.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+            });
+        });
     }
 
     updateStatusPanel(result) {
@@ -658,9 +765,10 @@ class SecurityScannerApp {
         items.forEach(item => {
             const div = document.createElement('div');
             div.className = 'status-item';
+            const valueClass = item.value > 0 ? item.class : `${item.class} zero`;
             div.innerHTML = `
                 <div class="status-item-label">${item.label}</div>
-                <div class="status-item-value ${item.class}">${item.value}</div>
+                <div class="status-item-value ${valueClass}">${item.value}</div>
             `;
             grid.appendChild(div);
         });

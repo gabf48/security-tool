@@ -124,9 +124,13 @@
             <!-- Results Summary (shown after scan) -->
             <section class="results-summary" id="resultsSummary" style="display: none;">
                 <div class="summary-cards" id="summaryCards"></div>
+                <div class="checks-search">
+                    <input type="text" id="checksSearch" placeholder="🔍 Search checks by name or details..." autocomplete="off">
+                </div>
+                <div class="checks-filter-bar" id="checksFilterBar" style="display: none;"></div>
+                <div class="checks-list" id="checksList"></div>
                 <div class="results-actions">
-                    <button class="btn btn-primary" id="viewReportBtn">View Full Report</button>
-                    <button class="btn btn-secondary" id="emailReportBtn">Email Report</button>
+                    <button class="btn btn-primary" id="emailReportBtn">Email Report</button>
                     <button class="btn btn-secondary" id="saveReportBtn">Save Report</button>
                 </div>
             </section>
