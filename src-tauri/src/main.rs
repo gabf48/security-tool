@@ -81,6 +81,7 @@ pub fn run() {
             commands::save_config,
             commands::get_scan_history,
             commands::open_log_file,
+            commands::open_link,
             commands::get_version,
             // Auth
             commands::auth_sign_in,
@@ -188,6 +189,19 @@ mod commands {
     #[tauri::command]
     pub async fn open_log_file() -> Result<(), String> {
         tauri_plugin_opener::open_path(std::env::temp_dir().join("security-scanner.log"), None::<&str>)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Open an external link in the default browser.
+    /// Only whitelisted https origins are allowed (project pages / repo).
+    #[tauri::command]
+    pub fn open_link(url: String) -> Result<(), String> {
+        let ok = url.starts_with("https://gabf48.github.io/")
+            || url.starts_with("https://github.com/gabf48/");
+        if !ok {
+            return Err("Link not allowed".to_string());
+        }
+        tauri_plugin_opener::open_url(&url, None::<&str>)
             .map_err(|e| e.to_string())
     }
 

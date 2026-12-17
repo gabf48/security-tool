@@ -32,6 +32,11 @@ export function createLoginPage(onLoginSuccess) {
 
         <div class="login-footer">
           <p>Don't have an account? <button type="button" id="btn-switch-register">Create one</button></p>
+          <p class="login-legal">By using Security Scanner you agree to our
+            <a href="https://gabf48.github.io/terms.html" class="external-link" data-url="https://gabf48.github.io/terms.html">Terms</a>
+            and
+            <a href="https://gabf48.github.io/privacy.html" class="external-link" data-url="https://gabf48.github.io/privacy.html">Privacy Policy</a>.
+          </p>
         </div>
       </div>
     </div>
@@ -66,6 +71,11 @@ export function createLoginPage(onLoginSuccess) {
 
       <div class="login-footer">
         <p>Already have an account? <button type="button" id="btn-switch-login">Sign in</button></p>
+        <p class="login-legal">By creating an account you agree to our
+          <a href="https://gabf48.github.io/terms.html" class="external-link" data-url="https://gabf48.github.io/terms.html">Terms</a>
+          and
+          <a href="https://gabf48.github.io/privacy.html" class="external-link" data-url="https://gabf48.github.io/privacy.html">Privacy Policy</a>.
+        </p>
       </div>
     </div>
   `;
@@ -173,6 +183,18 @@ export function createLoginPage(onLoginSuccess) {
       font-size: 13px;
     }
     .login-footer button:hover {
+      text-decoration: underline;
+    }
+    .login-legal {
+      margin-top: 10px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .login-legal a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+    .login-legal a:hover {
       text-decoration: underline;
     }
     .spinner {

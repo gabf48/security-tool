@@ -312,6 +312,15 @@ class SecurityScannerApp {
 
         // Report actions
         document.getElementById('emailReportBtn').addEventListener('click', () => this.emailReport());
+
+        // External links (privacy policy, terms, GitHub) open in the default browser
+        document.addEventListener('click', (e) => {
+            const link = e.target.closest('.external-link');
+            if (!link) return;
+            e.preventDefault();
+            const url = link.dataset.url || link.getAttribute('href');
+            invoke('open_link', { url }).catch(() => window.open(url, '_blank'));
+        });
         document.getElementById('checksSearch').addEventListener('input', (e) => {
             this.searchQuery = e.target.value.trim().toLowerCase();
             this.renderChecksList();
