@@ -17,6 +17,7 @@ pub mod smartscreen;
 pub mod autorun;
 pub mod ntlm;
 pub mod ports;
+pub mod bookmarks;
 pub mod browsers;
 
 use crate::config::ScanConfig;
@@ -140,6 +141,9 @@ impl Scanner {
         }
         if config.check_browsers {
             tasks.push(("browsers", "Saved Browser Passwords", Box::pin(browsers::check())));
+        }
+        if config.check_bookmarks {
+            tasks.push(("bookmarks", "Bookmark Safety", Box::pin(bookmarks::check())));
         }
 
         let gmail_connected = crate::gmail::is_connected();

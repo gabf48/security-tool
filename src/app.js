@@ -206,6 +206,7 @@ class SecurityScannerApp {
         document.getElementById('chkNtlm').checked = config.scan.check_ntlm ?? true;
         document.getElementById('chkListeningPorts').checked = config.scan.check_listening_ports ?? true;
         document.getElementById('chkBrowsers').checked = config.scan.check_browsers ?? true;
+        document.getElementById('chkBookmarks').checked = config.scan.check_bookmarks ?? true;
 
         // Email config
         document.getElementById('chkEmailEnabled').checked = config.email.enabled;
@@ -906,7 +907,8 @@ class SecurityScannerApp {
                 check_autorun: document.getElementById('chkAutoRun').checked,
                 check_ntlm: document.getElementById('chkNtlm').checked,
                 check_listening_ports: document.getElementById('chkListeningPorts').checked,
-                check_browsers: document.getElementById('chkBrowsers').checked,
+                check_browsers: document.getElementById("chkBrowsers").checked,
+                check_bookmarks: document.getElementById("chkBookmarks").checked,
             },
             updater: {
                 github_repo: document.getElementById('txtGithubRepo').value,
