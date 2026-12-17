@@ -119,6 +119,7 @@
                 </div>
                 <div class="progress-text" id="progressText">Initializing...</div>
                 <div class="progress-details" id="progressDetails"></div>
+                <div class="scan-terminal" id="scanTerminal"></div>
             </section>
 
             <!-- Results Summary (shown after scan) -->
@@ -172,6 +173,10 @@
             </div>
 
             <div class="tab-content active" id="tab-scan">
+                <div class="scan-options-actions">
+                    <button class="btn btn-secondary btn-sm" id="selectAllChecks">Select All</button>
+                    <button class="btn btn-secondary btn-sm" id="deselectAllChecks">Deselect All</button>
+                </div>
                 <div class="setting-group">
                     <label class="setting-item">
                         <input type="checkbox" id="chkWindowsUpdates" checked>
@@ -248,6 +253,10 @@
                     <label class="setting-item">
                         <input type="checkbox" id="chkListeningPorts" checked>
                         <span>Listening Ports Exposure</span>
+                    </label>
+                    <label class="setting-item">
+                        <input type="checkbox" id="chkBrowsers" checked>
+                        <span>Saved Browser Passwords (count only)</span>
                     </label>
                 </div>
             </div>

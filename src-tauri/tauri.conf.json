@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Security Scanner",
         "width": 700,
         "height": 900,

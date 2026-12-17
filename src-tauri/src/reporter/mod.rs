@@ -7,24 +7,33 @@ use crate::reporter::template::generate_report;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub struct Reporter {
-    config: EmailConfig,
+    config: Arc<Mutex<EmailConfig>>,
 }
 
 impl Reporter {
     pub fn new(config: EmailConfig) -> Self {
-        Self { config }
+        Self { config: Arc::new(Mutex::new(config)) }
+    }
+
+    /// Update the email settings at runtime (called when settings are saved).
+    pub async fn update_config(&self, config: EmailConfig) {
+        *self.config.lock().await = config;
     }
 
     pub async fn send_report(&self, scan_result: &ScanResult) -> Result<()> {
-        if !self.config.enabled {
+        let config = self.config.lock().await.clone();
+
+        if !config.enabled {
             return Ok(());
         }
 
-        if self.config.to.is_empty() {
+        if config.to.is_empty() {
             tracing::warn!("Email reporting enabled but no recipients configured — skipping send");
             return Ok(());
         }
@@ -32,9 +41,9 @@ impl Reporter {
         let (html_body, text_body) = generate_report(scan_result);
 
         let mut builder = Message::builder()
-            .from(self.config.from.parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?);
+            .from(config.from.parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?);
 
-        for addr in &self.config.to {
+        for addr in &config.to {
             builder = builder.to(addr.parse::<lettre::message::Mailbox>().map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?);
         }
 
@@ -61,29 +70,29 @@ impl Reporter {
             .map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?;
 
         let creds = Credentials::new(
-            self.config.username.clone(),
-            self.config.password.clone()
+            config.username.clone(),
+            config.password.clone()
         );
 
-        let mailer = if self.config.use_tls && self.config.smtp_port == 465 {
+        let mailer = if config.use_tls && config.smtp_port == 465 {
             // Implicit TLS (SMTPS) — TLS from the first byte
-            SmtpTransport::relay(&self.config.smtp_server)
+            SmtpTransport::relay(&config.smtp_server)
                 .map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?
-                .port(self.config.smtp_port)
+                .port(config.smtp_port)
                 .credentials(creds)
                 .timeout(Some(Duration::from_secs(30)))
                 .build()
-        } else if self.config.use_tls {
+        } else if config.use_tls {
             // STARTTLS upgrade on the submission port (587)
-            SmtpTransport::starttls_relay(&self.config.smtp_server)
+            SmtpTransport::starttls_relay(&config.smtp_server)
                 .map_err(|e| crate::error::ScannerError::Unknown(e.to_string()))?
-                .port(self.config.smtp_port)
+                .port(config.smtp_port)
                 .credentials(creds)
                 .timeout(Some(Duration::from_secs(30)))
                 .build()
         } else {
-            SmtpTransport::builder_dangerous(&self.config.smtp_server)
-                .port(self.config.smtp_port)
+            SmtpTransport::builder_dangerous(&config.smtp_server)
+                .port(config.smtp_port)
                 .credentials(creds)
                 .timeout(Some(Duration::from_secs(30)))
                 .build()
