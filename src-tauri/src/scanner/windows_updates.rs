@@ -3,57 +3,62 @@ use crate::scanner::run_powershell;
 
 pub async fn check() -> CheckResult {
     let script = r#"
-        $session = New-Object -ComObject Microsoft.Update.Session
-        $searcher = $session.CreateUpdateSearcher()
-        $searcher.Online = $true
+        $ErrorActionPreference = "Stop"
         try {
+            $session = New-Object -ComObject Microsoft.Update.Session
+            $searcher = $session.CreateUpdateSearcher()
+            $searcher.Online = $true
             $result = $searcher.Search("IsInstalled=0 and Type='Software' and IsHidden=0")
-            $updates = $result.Updates
-            $critical = 0
-            $important = 0
+            $updates = @($result.Updates)
             $list = @()
             foreach ($update in $updates) {
-                if ($update.MsrcSeverity -eq "Critical") { $critical++ }
-                elseif ($update.MsrcSeverity -eq "Important") { $important++ }
-                $list += @{Title=$update.Title; Severity=$update.MsrcSeverity; KB=$update.KBArticleIDs}
+                $list += @{Title=$update.Title; Severity=$update.MsrcSeverity; KB=@($update.KBArticleIDs)}
             }
-            $list | ConvertTo-Json -Depth 3
+            [pscustomobject]@{ ok = $true; updates = $list } | ConvertTo-Json -Depth 3
         } catch {
-            Write-Error $_.Exception.Message
+            [pscustomobject]@{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Depth 2
         }
     "#;
 
     match run_powershell(script).await {
         Ok(output) => {
-            if output.is_empty() || output.contains("Write-Error") {
+            let v: serde_json::Value = match serde_json::from_str(&output) {
+                Ok(v) => v,
+                Err(_) => serde_json::json!({ "ok": false, "error": "invalid response from Windows Update query" }),
+            };
+
+            if v["ok"].as_bool() != Some(true) {
+                let err = v["error"].as_str().unwrap_or("unknown error");
                 return CheckResult {
                     id: "windows_updates".to_string(),
                     name: "Windows Updates".to_string(),
                     description: "Check for missing security updates".to_string(),
                     severity: Severity::Critical,
                     status: CheckStatus::Error,
-                    details: "Failed to query Windows Update".to_string(),
+                    details: format!("Failed to query Windows Update: {}", err),
                     remediation: Some("Run Windows Update manually or check internet connectivity".to_string()),
                 };
             }
 
-            #[derive(serde::Deserialize)]
-            #[allow(dead_code, non_snake_case)]
-            struct UpdateInfo {
-                Title: String,
-                Severity: String,
-                KB: Option<Vec<String>>,
-            }
+            // "updates" may be an array, a single object (one update) or absent (zero)
+            let updates: Vec<&serde_json::Value> = match &v["updates"] {
+                serde_json::Value::Array(arr) => arr.iter().collect(),
+                serde_json::Value::Object(_) => vec![&v["updates"]],
+                _ => Vec::new(),
+            };
 
-            let updates: Vec<UpdateInfo> = serde_json::from_str(&output).unwrap_or_default();
-            let critical_count = updates.iter().filter(|u| u.Severity == "Critical").count();
-            let important_count = updates.iter().filter(|u| u.Severity == "Important").count();
+            let critical_count = updates.iter().filter(|u| u["Severity"].as_str() == Some("Critical")).count();
+            let important_count = updates.iter().filter(|u| u["Severity"].as_str() == Some("Important")).count();
+
+            let kb_list = |sev: &str| -> Vec<String> {
+                updates.iter()
+                    .filter(|u| u["Severity"].as_str() == Some(sev))
+                    .flat_map(|u| u["KB"].as_array().map(|a| a.iter()).unwrap_or_default().filter_map(|k| k.as_str()).map(|s| s.to_string()))
+                    .collect()
+            };
 
             if critical_count > 0 {
-                let kb_list: Vec<String> = updates.iter()
-                    .filter(|u| u.Severity == "Critical")
-                    .flat_map(|u| u.KB.clone().unwrap_or_default())
-                    .collect();
+                let kb_list = kb_list("Critical");
                 CheckResult {
                     id: "windows_updates".to_string(),
                     name: "Windows Updates".to_string(),
@@ -65,10 +70,7 @@ pub async fn check() -> CheckResult {
                     remediation: Some("Install updates via Settings > Update & Security > Windows Update".to_string()),
                 }
             } else if important_count > 0 {
-                let kb_list: Vec<String> = updates.iter()
-                    .filter(|u| u.Severity == "Important")
-                    .flat_map(|u| u.KB.clone().unwrap_or_default())
-                    .collect();
+                let kb_list = kb_list("Important");
                 CheckResult {
                     id: "windows_updates".to_string(),
                     name: "Windows Updates".to_string(),
@@ -86,7 +88,11 @@ pub async fn check() -> CheckResult {
                     description: "Check for missing security updates".to_string(),
                     severity: Severity::Info,
                     status: CheckStatus::Passed,
-                    details: "All security updates installed".to_string(),
+                    details: if updates.is_empty() {
+                        "All security updates installed".to_string()
+                    } else {
+                        format!("No critical or important updates missing ({} other update(s) pending)", updates.len())
+                    },
                     remediation: None,
                 }
             }
