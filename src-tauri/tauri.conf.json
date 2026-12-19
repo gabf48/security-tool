@@ -59,7 +59,7 @@
       "endpoints": [
         "https://github.com/gabf48/security-tool/releases/latest/download/{{target}}.json"
       ],
-      "pubkey": "{{UPDATER_PUBKEY}}"
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFEREMzRkM0NTFCRjM4MDAKUldRQU9MOVJ4RC9jSGRTR1dmcW43a1hZRGt4U3Y4aGthVGtEWkVzdkVpa3lISTk2d2JTZ2pTeXcK"
     }
   }
 }
