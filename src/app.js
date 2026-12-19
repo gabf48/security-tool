@@ -1,4 +1,4 @@
-// Security Scanner Frontend Application with Authentication
+// SmartScan Frontend Application with Authentication
 import { invoke } from '@tauri-apps/api/core';
 import { listen, emit } from '@tauri-apps/api/event';
 import { createLoginPage } from './pages/LoginPage.js';
@@ -27,7 +27,7 @@ class SecurityScannerApp {
         if (!window.__TAURI_INTERNALS__) {
             const banner = document.createElement('div');
             banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#b45309;color:#fff;padding:10px 16px;font-size:13px;text-align:center;';
-            banner.textContent = 'Running in a browser — backend (Tauri) features are disabled. Open the app from the Security Scanner window.';
+            banner.textContent = 'Running in a browser — backend (Tauri) features are disabled. Open the app from the SmartScan window.';
             document.body.appendChild(banner);
         }
 
@@ -219,7 +219,7 @@ class SecurityScannerApp {
         const accountEmail = authUser?.email || '';
         document.getElementById('txtEmailUser').value = config.email.username || accountEmail;
         document.getElementById('txtEmailPass').value = config.email.password;
-        document.getElementById('txtEmailFrom').value = config.email.from || (accountEmail ? `Security Scanner <${accountEmail}>` : '');
+        document.getElementById('txtEmailFrom').value = config.email.from || (accountEmail ? `SmartScan <${accountEmail}>` : '');
         document.getElementById('txtEmailTo').value = (config.email.to || []).join(', ') || accountEmail;
         document.getElementById('chkEmailTls').checked = config.email.use_tls;
 
@@ -1012,7 +1012,7 @@ class SecurityScannerApp {
             tool_version: '1.0.0',
             duration_ms: 1000,
             checks: [
-                { id: 'test', name: 'Test Check', description: 'Test', severity: 'info', status: 'passed', details: 'This is a test email from Security Scanner', remediation: null }
+                { id: 'test', name: 'Test Check', description: 'Test', severity: 'info', status: 'passed', details: 'This is a test email from SmartScan', remediation: null }
             ],
             summary: { total: 1, passed: 1, failed: 0, warnings: 0, critical: 0, high: 0, medium: 0, low: 0, score: 100 }
         };

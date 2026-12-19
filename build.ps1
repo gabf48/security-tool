@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build script for Security Scanner
+    Build script for SmartScan
 
 .DESCRIPTION
     Builds the Tauri application for Windows (MSI + Portable EXE)
@@ -22,7 +22,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 Write-Host "===========================================" -ForegroundColor Cyan
-Write-Host "   Security Scanner Build Script" -ForegroundColor Cyan
+Write-Host "   SmartScan Build Script" -ForegroundColor Cyan
 Write-Host "===========================================" -ForegroundColor Cyan
 
 # Check prerequisites

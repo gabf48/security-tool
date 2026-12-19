@@ -23,7 +23,7 @@ struct GitHubAsset {
 }
 
 pub async fn fetch_latest_release(repo: &str) -> Result<Option<UpdateInfo>> {
-    if repo.is_empty() || repo == "yourorg/security-tool" {
+    if repo.is_empty() {
         return Ok(None);
     }
 

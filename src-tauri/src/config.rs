@@ -90,7 +90,7 @@ impl Default for AppConfig {
                 smtp_port: 587,
                 username: "".to_string(),
                 password: "".to_string(),
-                from: "Security Scanner <noreply@localhost>".to_string(),
+                from: "SmartScan <noreply@localhost>".to_string(),
                 to: vec![],
                 use_tls: true,
             },
@@ -120,7 +120,7 @@ impl Default for AppConfig {
                 check_hidden_persistence: true,
             },
             updater: UpdaterConfig {
-                github_repo: "yourorg/security-tool".to_string(),
+                github_repo: "gabf48/security-tool".to_string(),
                 check_interval_hours: 24,
                 auto_download: true,
                 auto_check_on_startup: true,

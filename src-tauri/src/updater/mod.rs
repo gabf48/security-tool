@@ -17,7 +17,7 @@ impl Updater {
     }
 
     pub async fn check_for_updates(&self, app: &AppHandle) -> Result<Option<UpdateInfo>> {
-        if self.config.github_repo.is_empty() || self.config.github_repo == "yourorg/security-tool" {
+        if self.config.github_repo.is_empty() {
             return Ok(None);
         }
 

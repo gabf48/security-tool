@@ -1,9 +1,9 @@
-# Windows Security Tool - Build.exe Implementation Plan
+# SmartScan - Implementation Plan
 
 ## Architecture Overview
 
 **Tech Stack**: Tauri v2 (Rust backend + Vanilla JS/HTML/CSS frontend)
-- Single `build.exe` ~5-10MB
+- Single `SmartScan_<version>_x64-setup.exe` ~5-10MB
 - Native Windows performance
 - Built-in auto-updater (tauri-updater)
 - WebView2 rendering (Windows 10+)
@@ -119,7 +119,7 @@ smtp_server = "smtp.gmail.com"
 smtp_port = 587
 username = "security-reports@yourdomain.com"
 password = "app-password"
-from = "Security Scanner <security-reports@yourdomain.com>"
+from = "SmartScan <security-reports@yourdomain.com>"
 to = "admin@yourdomain.com"
 
 [scan]
@@ -135,7 +135,7 @@ check_passwords = true
 check_registry = true
 
 [updater]
-github_repo = "yourorg/security-tool"
+github_repo = "gabf48/security-tool"
 check_interval_hours = 24
 auto_download = true
 ```
@@ -193,10 +193,10 @@ auto_download = true
 
 ```
 GitHub Releases
-├── build-x86_64-pc-windows-msi.exe (signed)
-├── build-x86_64-pc-windows-msi.exe.sig
-├── build-x86_64-pc-windows-nsis.exe (signed)
+├── SmartScan_<version>_x64.msi (signed)
+├── SmartScan_<version>_x64.msi.sig
+├── SmartScan_<version>_x64-setup.exe (signed)
 └── SHA256SUMS
 ```
 
-Clients download `build.exe`, run it, click "Start Scan", receive email report.
+Clients download `SmartScan_<version>_x64-setup.exe`, run it, click "Start Scan", receive email report.

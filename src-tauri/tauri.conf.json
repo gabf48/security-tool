@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Security Scanner",
+  "productName": "SmartScan",
   "version": "1.1.0",
-  "identifier": "com.security.scanner",
+  "identifier": "com.smartscan.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Security Scanner",
+        "title": "SmartScan",
         "width": 700,
         "height": 900,
         "minWidth": 620,
@@ -49,7 +49,7 @@
       "allowDowngrades": false
     },
     "externalBin": [],
-    "copyright": "© 2026 Security Scanner",
+    "copyright": "© 2026 SmartScan",
     "category": "DeveloperTool",
     "shortDescription": "Windows Security Vulnerability Scanner",
     "longDescription": "Scans Windows systems for security vulnerabilities and sends email reports."
@@ -57,7 +57,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/{{GITHUB_REPO}}/releases/latest/download/{{target}}.json"
+        "https://github.com/gabf48/security-tool/releases/latest/download/{{target}}.json"
       ],
       "pubkey": "{{UPDATER_PUBKEY}}"
     }

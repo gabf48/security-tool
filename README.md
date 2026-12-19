@@ -1,4 +1,4 @@
-# Security Scanner - Windows Vulnerability Scanner
+# SmartScan - Windows Vulnerability Scanner
 
 A native Windows security tool that scans for common vulnerabilities and sends email reports. Built with Tauri (Rust + Web frontend) for a small, fast, single-executable distribution.
 
@@ -36,15 +36,15 @@ A native Windows security tool that scans for common vulnerabilities and sends e
 ## Quick Start
 
 ### For End Users
-1. Download latest `build.exe` from [Releases](https://github.com/yourorg/security-tool/releases)
-2. Run `build.exe` (no admin required for basic scans)
+1. Download latest `SmartScan_<version>_x64-setup.exe` from [Releases](https://github.com/gabf48/security-tool/releases)
+2. Run the installer (no admin required for basic scans)
 3. Click **"Start Scan"**
 4. Review results or wait for email report
 
 ### For Administrators
 1. Configure email in **Settings → Email Config**
 2. Enable "Email Reports" and enter SMTP credentials
-3. Distribute `build.exe` to clients
+3. Distribute the installer to clients
 4. Receive centralized reports
 
 ## Building from Source
@@ -58,8 +58,9 @@ A native Windows security tool that scans for common vulnerabilities and sends e
 ### Build Commands
 ```bash
 # Clone and enter directory
-git clone https://github.com/yourorg/security-tool.git
+git clone https://github.com/gabf48/security-tool.git
 cd security-tool
+```
 
 # Install frontend dependencies
 npm install
@@ -75,18 +76,16 @@ npm run build
 ```
 src-tauri/target/release/bundle/
 ├── msi/
-│   └── build-x86_64-pc-windows-msvc.msi    # Windows Installer
+│   └── SmartScan_<version>_x64.msi         # Windows Installer
 ├── nsis/
-│   └── build-x86_64-pc-windows-msvc.exe    # Portable EXE
-└── exe/
-    └── build.exe                            # Raw executable
+│   └── SmartScan_<version>_x64-setup.exe   # Portable EXE
 ```
 
 ## Configuration
 
 ### Config File Location
 ```
-%APPDATA%\security-scanner\config.toml
+%APPDATA%\SmartScan\config.toml
 ```
 
 ### Example config.toml
@@ -97,7 +96,7 @@ smtp_server = "smtp.gmail.com"
 smtp_port = 587
 username = "security@yourdomain.com"
 password = "app-specific-password"
-from = "Security Scanner <security@yourdomain.com>"
+from = "SmartScan <security@yourdomain.com>"
 to = ["admin@yourdomain.com", "security-team@yourdomain.com"]
 use_tls = true
 
@@ -114,7 +113,7 @@ check_passwords = true
 check_registry = true
 
 [updater]
-github_repo = "yourorg/security-tool"
+github_repo = "gabf48/security-tool"
 check_interval_hours = 24
 auto_download = true
 auto_check_on_startup = true
@@ -149,8 +148,8 @@ auto_check_on_startup = true
 npm run build
 
 # Files to distribute:
-# - src-tauri/target/release/bundle/msi/build-*.msi (installer)
-# - src-tauri/target/release/bundle/nsis/build-*.exe (portable)
+# - src-tauri/target/release/bundle/msi/SmartScan_*_x64.msi (installer)
+# - src-tauri/target/release/bundle/nsis/SmartScan_*_x64-setup.exe (portable)
 ```
 
 ### Code Signing (Production)
@@ -158,7 +157,7 @@ For production distribution, sign binaries to avoid SmartScreen warnings:
 
 ```bash
 # Using signtool (Windows SDK)
-signtool sign /f cert.pfx /p "password" /tr http://timestamp.digicert.com /td sha256 /fd sha256 build.exe
+signtool sign /f cert.pfx /p "password" /tr http://timestamp.digicert.com /td sha256 /fd sha256 SmartScan_*.exe
 ```
 
 Add certificate to GitHub Secrets for automated signing in CI/CD.
@@ -172,10 +171,10 @@ Add certificate to GitHub Secrets for automated signing in CI/CD.
    cargo install tauri-cli
    tauri signer generate -w ~/.tauri/key
    ```
-3. Update `tauri.conf.json` with your GitHub repo:
+3. Update `tauri.conf.json` with your GitHub repo (already set to gabf48/security-tool):
    ```json
    "updater": {
-     "endpoints": ["https://github.com/yourorg/security-tool/releases/latest/download/{{target}}.json"]
+     "endpoints": ["https://github.com/gabf48/security-tool/releases/latest/download/{{target}}.json"]
    }
    ```
 4. Public key goes in `tauri.conf.json` under `updater.pubkey`
@@ -234,8 +233,8 @@ Add certificate to GitHub Secrets for automated signing in CI/CD.
 - Test with `telnet smtp.gmail.com 587`
 
 ### Updater Not Working
-- Verify `github_repo` in config matches `owner/repo`
-- Check GitHub Releases have assets named `build-*.msi` or `build-*.exe`
+- Verify `github_repo` in config matches `owner/repo` (e.g., `gabf48/security-tool`)
+- Check GitHub Releases have assets named `SmartScan_*_x64.msi` or `SmartScan_*_x64-setup.exe`
 - Ensure `TAURI_PRIVATE_KEY` matches the one used to sign updates
 
 ## License
@@ -252,6 +251,6 @@ MIT License - see LICENSE file for details.
 
 ## Support
 
-- **Issues**: [GitHub Issues](https://github.com/yourorg/security-tool/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/yourorg/security-tool/discussions)
+- **Issues**: [GitHub Issues](https://github.com/gabf48/security-tool/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/gabf48/security-tool/discussions)
 - **Security**: Email security@yourdomain.com for vulnerability reports

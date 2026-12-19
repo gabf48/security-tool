@@ -13,7 +13,7 @@ export function createLoginPage(onLoginSuccess) {
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
             <path d="M9 12l2 2 4-4"/>
           </svg>
-          <h1>Security Scanner</h1>
+          <h1>SmartScan</h1>
           <p class="login-subtitle">Sign in to continue</p>
         </div>
 
@@ -32,7 +32,7 @@ export function createLoginPage(onLoginSuccess) {
 
         <div class="login-footer">
           <p>Don't have an account? <button type="button" id="btn-switch-register">Create one</button></p>
-          <p class="login-legal">By using Security Scanner you agree to our
+          <p class="login-legal">By using SmartScan you agree to our
             <a href="https://gabf48.github.io/terms.html" class="external-link" data-url="https://gabf48.github.io/terms.html">Terms</a>
             and
             <a href="https://gabf48.github.io/privacy.html" class="external-link" data-url="https://gabf48.github.io/privacy.html">Privacy Policy</a>.
@@ -49,7 +49,7 @@ export function createLoginPage(onLoginSuccess) {
           <path d="M9 12l2 2 4-4"/>
         </svg>
         <h1>Create Account</h1>
-        <p class="login-subtitle">Register to use Security Scanner</p>
+        <p class="login-subtitle">Register to use SmartScan</p>
       </div>
 
       <div class="login-form" id="register-form">

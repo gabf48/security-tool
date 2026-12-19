@@ -254,7 +254,7 @@ pub async fn connect() -> Result<String, String> {
         let request = String::from_utf8_lossy(&buf[..n]).to_string();
 
         let body = "<html><body style='font-family:sans-serif;background:#0b1220;color:#e2e8f0;padding:40px'>\
-<h2>&#9989; Gmail connection completed</h2><p>You can close this window and return to Security Scanner.</p></body></html>";
+<h2>&#9989; Gmail connection completed</h2><p>You can close this window and return to SmartScan.</p></body></html>";
         let _ = stream.write_all(format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(),
