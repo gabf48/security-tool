@@ -29,6 +29,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Extract version
+        id: version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "VERSION=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+          else
+            echo "VERSION=${{ github.ref_name#v }}" >> $GITHUB_OUTPUT
+          fi
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -50,17 +59,17 @@ jobs:
           TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
           TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: 'SmartScan v__VERSION__'
+          tagName: v${{ steps.version.outputs.VERSION }}
+          releaseName: 'SmartScan v${{ steps.version.outputs.VERSION }}'
           releaseBody: |
-            ## SmartScan v__VERSION__
+            ## SmartScan v${{ steps.version.outputs.VERSION }}
 
             ### Changes
             - See commit history for details
 
             ### Downloads
-            - **MSI Installer**: `SmartScan_<version>_x64.msi`
-            - **Portable EXE**: `SmartScan_<version>_x64-setup.exe`
+            - **MSI Installer**: `SmartScan_${{ steps.version.outputs.VERSION }}_x64.msi`
+            - **Portable EXE**: `SmartScan_${{ steps.version.outputs.VERSION }}_x64-setup.exe`
 
             ### Verification
             Verify signatures using the public key in the repository.
@@ -86,6 +95,10 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
+      - name: Extract version
+        id: version
+        run: echo "VERSION=${{ github.ref_name#v }}" >> $GITHUB_OUTPUT
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -111,7 +124,7 @@ jobs:
         run: |
           cd release-files
           # Create updater JSON for tauri-updater
-          VERSION=${GITHUB_REF_NAME#v}
+          VERSION=${{ steps.version.outputs.VERSION }}
           # Tauri updater looks for {{target}}.json => windows-x86_64.json
           # NOTE: "signature" must be the real minisign signature produced by
           # `tauri signer sign` on the MSI — an empty value breaks auto-update.
@@ -123,7 +136,7 @@ jobs:
             "platforms": {
               "windows-x86_64": {
                 "signature": "",
-                "url": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/SmartScan_${{ github.ref_name#v }}_x64.msi"
+                "url": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/SmartScan_${VERSION}_x64.msi"
               }
             }
           }
