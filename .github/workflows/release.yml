@@ -159,6 +159,11 @@ jobs:
           }
           EOF
           rm -f "$MSI.sig"
+          # The updater endpoint template {{target}}.json expands to "windows.json"
+          # (OS name only, not the full triple), so publish the manifest under every
+          # name the endpoint or future templates may request.
+          cp windows-x86_64.json windows.json
+          cp windows-x86_64.json latest.json
           cat windows-x86_64.json
 
       - name: Create Release
