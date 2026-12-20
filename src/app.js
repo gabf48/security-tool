@@ -910,18 +910,36 @@ class SecurityScannerApp {
         `; }).join('');
     }
 
+    setUpdateBadge(state) {
+        const badge = document.getElementById('updateBadge');
+        if (!badge) return;
+        badge.hidden = false;
+        badge.className = 'update-badge ' + state; // checking | available | error
+    }
+
+    clearUpdateBadge() {
+        const badge = document.getElementById('updateBadge');
+        if (badge) badge.hidden = true;
+    }
+
     async checkUpdates(showModalIfNone = false) {
+        this.setUpdateBadge('checking');
         try {
             const update = await invoke('check_updates');
             if (update) {
+                this.setUpdateBadge('available');
                 document.getElementById('newVer').textContent = update.version;
                 document.getElementById('updateNotes').textContent = update.notes || 'No release notes available.';
                 this.showModal('updateModal');
-            } else if (showModalIfNone) {
-                this.showError('You are on the latest version.');
+            } else {
+                this.clearUpdateBadge();
+                if (showModalIfNone) {
+                    this.showError('You are on the latest version.');
+                }
             }
         } catch (error) {
             console.error('Update check failed:', error);
+            this.setUpdateBadge('error');
             if (showModalIfNone) {
                 this.showError('Failed to check for updates: ' + error);
             }

@@ -1507,3 +1507,31 @@ body::after {
 
 /* fix: categories must not shrink inside the fixed-height flex list */
 .check-category { flex-shrink: 0; }
+
+/* update status badge on the Check Updates button */
+#updateBtn { position: relative; }
+.update-badge {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2px solid var(--bg-secondary, #1e1e2e);
+    background: #888;
+}
+.update-badge.checking {
+    background: #4c9aff;
+    animation: update-badge-pulse 1.2s ease-in-out infinite;
+}
+.update-badge.available {
+    background: #2ecc71;
+    animation: update-badge-pulse 1.2s ease-in-out infinite;
+}
+.update-badge.error {
+    background: #ff5c7c;
+}
+@keyframes update-badge-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(0.85); }
+}
