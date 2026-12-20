@@ -1,6 +1,7 @@
 // SmartScan Frontend Application with Authentication
 import { invoke } from '@tauri-apps/api/core';
 import { listen, emit } from '@tauri-apps/api/event';
+import { appWindow, availableMonitor, LogicalSize } from '@tauri-apps/api/window';
 import { createLoginPage } from './pages/LoginPage.js';
 import { createAdminDashboard } from './pages/AdminDashboard.js';
 import { initAuth, subscribe, getAuthState, logout } from './lib/AuthContext.js';
@@ -30,6 +31,9 @@ class SecurityScannerApp {
             banner.textContent = 'Running in a browser — backend (Tauri) features are disabled. Open the app from the SmartScan window.';
             document.body.appendChild(banner);
         }
+
+        // Shrink the window so it fits smaller laptop screens (768p etc.)
+        this.fitWindowToScreen();
 
         // Initialize authentication
         await initAuth();
@@ -1149,6 +1153,29 @@ class SecurityScannerApp {
             this.showError(`Report saved to ${path}`);
         } catch (error) {
             this.showError('Failed to save report: ' + error);
+        }
+    }
+
+    // On small screens (e.g. 1366x768 laptops) the configured 700x900 window
+    // would overflow; clamp it to the monitor and re-center. No-op on big screens.
+    async fitWindowToScreen() {
+        try {
+            if (!window.__TAURI_INTERNALS__) return;
+            const mon = await availableMonitor();
+            if (!mon) return;
+            const size = await mon.size(); // logical px
+            const maxW = size.width - 24;
+            const maxH = size.height - 80; // taskbar + title bar headroom
+            const cur = await appWindow.innerSize();
+            if (cur.height > maxH || cur.width > maxW) {
+                await appWindow.setSize(new LogicalSize(
+                    Math.max(620, Math.min(cur.width, maxW)),
+                    Math.max(560, Math.min(cur.height, maxH)),
+                ));
+                await appWindow.center();
+            }
+        } catch (e) {
+            console.warn('Window auto-fit skipped:', e);
         }
     }
 
