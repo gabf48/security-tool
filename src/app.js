@@ -1,7 +1,7 @@
 // SmartScan Frontend Application with Authentication
 import { invoke } from '@tauri-apps/api/core';
 import { listen, emit } from '@tauri-apps/api/event';
-import { appWindow, availableMonitor, LogicalSize } from '@tauri-apps/api/window';
+import { getCurrentWindow, currentMonitor, LogicalSize } from '@tauri-apps/api/window';
 import { createLoginPage } from './pages/LoginPage.js';
 import { createAdminDashboard } from './pages/AdminDashboard.js';
 import { initAuth, subscribe, getAuthState, logout } from './lib/AuthContext.js';
@@ -1161,18 +1161,19 @@ class SecurityScannerApp {
     async fitWindowToScreen() {
         try {
             if (!window.__TAURI_INTERNALS__) return;
-            const mon = await availableMonitor();
+            const win = getCurrentWindow();
+            const mon = await currentMonitor();
             if (!mon) return;
-            const size = await mon.size(); // logical px
+            const size = mon.size; // logical px
             const maxW = size.width - 24;
             const maxH = size.height - 80; // taskbar + title bar headroom
-            const cur = await appWindow.innerSize();
+            const cur = await win.innerSize();
             if (cur.height > maxH || cur.width > maxW) {
-                await appWindow.setSize(new LogicalSize(
+                await win.setSize(new LogicalSize(
                     Math.max(620, Math.min(cur.width, maxW)),
                     Math.max(560, Math.min(cur.height, maxH)),
                 ));
-                await appWindow.center();
+                await win.center();
             }
         } catch (e) {
             console.warn('Window auto-fit skipped:', e);
