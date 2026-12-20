@@ -123,8 +123,11 @@ jobs:
       - name: Sign MSI and generate updater JSON
         shell: bash
         env:
-          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
-          TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
+          # Newer Tauri CLI reads TAURI_SIGNING_PRIVATE_KEY / _PASSWORD;
+          # TAURI_PRIVATE_KEY / TAURI_KEY_PASSWORD are deprecated and the
+          # password one is ignored, causing "Wrong password" with empty pw.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           VERSION="${{ steps.version.outputs.VERSION }}"
@@ -135,9 +138,9 @@ jobs:
           MSI=$(ls *.msi | head -n1)
           echo "Signing $MSI"
 
-          # Produce the minisign signature (creates <msi>.sig).
-          # The CLI reads TAURI_PRIVATE_KEY / TAURI_KEY_PASSWORD from env.
-          npx --yes @tauri-apps/cli@2 signer sign "$MSI"
+          # Produce the minisign signature (creates <msi>.sig), bound to the
+          # app version so updaters with requireSignedVersion accept it.
+          npx --yes @tauri-apps/cli@2 signer sign --app-version "$VERSION" "$MSI"
 
           SIGNATURE=$(cat "$MSI.sig")
 
