@@ -152,35 +152,10 @@ jobs:
           path: release-files/*.json
           retention-days: 90
 
-  sign:
-    name: Code Sign (Windows)
-    needs: build
-    runs-on: windows-latest
-    if: "startsWith(github.ref, 'refs/tags/v') && secrets.CODE_SIGN_CERT != ''"
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Import Code Signing Certificate
-        uses: Azure/import-pfx@v1
-        with:
-          pfx-base64: ${{ secrets.CODE_SIGN_CERT }}
-          pfx-password: ${{ secrets.CODE_SIGN_PASSWORD }}
-
-      - name: Sign Executables
-        run: |
-          $cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object -First 1
-          $files = Get-ChildItem artifacts -Recurse -Include *.exe,*.msi
-          foreach ($file in $files) {
-            Write-Host "Signing $($file.FullName)"
-            Set-AuthenticodeSignature -FilePath $file.FullName -Certificate $cert -TimestampServer "http://timestamp.digicert.com"
-          }
-
-      - name: Upload Signed Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: signed-artifacts
-          path: artifacts
-          retention-days: 30
+  # Code signing job removed. It was invalid for two reasons:
+  # 1. The `secrets` context is not available in job-level `if` conditions,
+  #    which made GitHub reject the entire workflow file (runs finished
+  #    instantly with zero jobs).
+  # 2. It referenced a non-existent action (Azure/import-pfx@v1).
+  # Re-add it with a real signing action once a code signing certificate
+  # is available; gate it with a repository variable (vars.*) instead.
