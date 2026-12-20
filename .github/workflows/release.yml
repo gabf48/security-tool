@@ -111,29 +111,37 @@ jobs:
           path: artifacts
 
       - name: Prepare release files
+        shell: bash
         run: |
           mkdir -p release-files
           find artifacts -name "*.msi" -o -name "*.exe" | xargs -I {} cp {} release-files/
           cd release-files
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
+          ls -la
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v1
-        with:
-          files: release-files/*
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-
-      - name: Generate Updater JSON
+      - name: Sign MSI and generate updater JSON
+        shell: bash
+        env:
+          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.VERSION }}"
+          REF_NAME="${{ github.ref_name }}"
           cd release-files
-          # Create updater JSON for tauri-updater
-          VERSION=${{ steps.version.outputs.VERSION }}
-          # Tauri updater looks for {{target}}.json => windows-x86_64.json
-          # NOTE: "signature" must be the real minisign signature produced by
-          # `tauri signer sign` on the MSI — an empty value breaks auto-update.
+
+          # Locate the MSI installer (name includes the locale suffix, e.g. _en-US)
+          MSI=$(ls *.msi | head -n1)
+          echo "Signing $MSI"
+
+          # Produce the minisign signature (creates <msi>.sig).
+          # The CLI reads TAURI_PRIVATE_KEY / TAURI_KEY_PASSWORD from env.
+          npx --yes @tauri-apps/cli@2 signer sign "$MSI"
+
+          SIGNATURE=$(cat "$MSI.sig")
+
+          # The updater endpoint template is {{target}}.json => windows-x86_64.json
           cat > windows-x86_64.json << EOF
           {
             "version": "$VERSION",
@@ -141,12 +149,24 @@ jobs:
             "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
             "platforms": {
               "windows-x86_64": {
-                "signature": "",
-                "url": "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/SmartScan_${VERSION}_x64.msi"
+                "signature": "$SIGNATURE",
+                "url": "https://github.com/${{ github.repository }}/releases/download/${REF_NAME}/${MSI}"
               }
             }
           }
           EOF
+          rm -f "$MSI.sig"
+          cat windows-x86_64.json
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            release-files/*
+            release-files/*.json
+          generate_release_notes: true
+          draft: false
+          prerelease: false
 
       - name: Upload Updater JSON
         uses: actions/upload-artifact@v4
