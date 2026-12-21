@@ -1,5 +1,5 @@
 // AdminDashboard.js
-import { getAllUsers, getAllScans } from '../lib/supabase.js';
+import { getAllUsers, getAllScans, getSupportReports, resolveSupportReport } from '../lib/supabase.js';
 import { formatDate, formatDuration } from '../lib/utils.js';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -15,6 +15,7 @@ export function createAdminDashboard(onLogout) {
     <div class="admin-tabs">
       <button class="admin-tab-btn active" data-tab="users">Users (${0})</button>
       <button class="admin-tab-btn" data-tab="scans">All Scans (${0})</button>
+      <button class="admin-tab-btn" data-tab="support">📥 Support Reports (${0})</button>
     </div>
 
     <div class="admin-tab-content active" id="tab-users">
@@ -59,6 +60,26 @@ export function createAdminDashboard(onLogout) {
       </div>
       <div class="loading" id="scans-loading">Loading scans...</div>
       <div class="empty-state" id="scans-empty" style="display: none;">No scans found</div>
+    </div>
+
+    <div class="admin-tab-content" id="tab-support">
+      <div class="table-container">
+        <table class="admin-table" id="support-table">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Computer</th>
+              <th>Score</th>
+              <th>Sent</th>
+              <th>Status</th>
+              <th>Report</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="loading" id="support-loading">Loading support reports...</div>
+      <div class="empty-state" id="support-empty" style="display: none;">No support reports</div>
     </div>
   `;
 
@@ -141,6 +162,14 @@ export function createAdminDashboard(onLogout) {
     }
     .btn-report:hover { background: var(--primary); color: white; }
     .btn-report:disabled { opacity: 0.6; cursor: default; }
+    .btn-resolve {
+      padding: 4px 10px; font-size: 12px; font-weight: 600; margin-left: 4px;
+      background: var(--bg-tertiary); color: var(--text-primary);
+      border: 1px solid var(--border-color); border-radius: var(--radius);
+      cursor: pointer; white-space: nowrap;
+    }
+    .btn-resolve:hover { background: #16a34a; color: white; border-color: #16a34a; }
+    .btn-resolve:disabled { opacity: 0.6; cursor: default; }
     .admin-table {
       width: 100%;
       border-collapse: collapse;
@@ -254,8 +283,84 @@ export function createAdminDashboard(onLogout) {
         btn.textContent = `All Scans (${allScans.length})`;
         renderScans();
       }
+      if (tab === 'support') loadSupport();
     });
   });
+
+  // ── Support Reports tab ──────────────────────────────────────────────
+  let supportReports = null; // null = not loaded yet
+
+  async function loadSupport() {
+    const loading = container.querySelector('#support-loading');
+    const empty = container.querySelector('#support-empty');
+    const tabBtn = container.querySelector('[data-tab="support"]');
+    loading.style.display = 'block';
+    empty.style.display = 'none';
+    try {
+      supportReports = await getSupportReports();
+      tabBtn.textContent = `📥 Support Reports (${supportReports.length})`;
+      renderSupport();
+    } catch (err) {
+      console.error('Failed to load support reports:', err);
+      loading.style.display = 'none';
+      empty.style.display = 'block';
+      empty.textContent = 'Failed to load — check that the support_reports table exists (run supabase/support_reports.sql in the Supabase SQL editor)';
+    } finally {
+      loading.style.display = 'none';
+    }
+  }
+
+  function renderSupport() {
+    const tbody = container.querySelector('#support-table tbody');
+    const empty = container.querySelector('#support-empty');
+    tbody.innerHTML = '';
+    const rows = (supportReports || []).filter(r => !r.resolved);
+    const resolvedCount = (supportReports || []).length - rows.length;
+    if (rows.length === 0) {
+      empty.style.display = 'block';
+      empty.textContent = resolvedCount > 0
+        ? `No open reports (${resolvedCount} resolved)`
+        : 'No support reports';
+      return;
+    }
+    empty.style.display = 'none';
+    rows.forEach(r => {
+      // find the matching scan (flagged by timestamp) to offer the full report
+      const scan = (allScans || []).find(s =>
+        s.user_id === r.user_id && s.created_at === r.scan_created_at) || null;
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${usersById[r.user_id]?.email || 'Unknown'}</td>
+        <td>${r.computer_name || 'Unknown'}</td>
+        <td>${r.score ?? '—'}</td>
+        <td>${formatDate(r.created_at)}</td>
+        <td><span class="count-badge critical">OPEN</span></td>
+        <td>
+          <button class="btn-report" title="Save the full scan report">⬇ Report</button>
+          <button class="btn-resolve" title="Mark as handled">✓ Done</button>
+        </td>
+      `;
+      const [reportBtn, resolveBtn] = tr.querySelectorAll('button');
+      if (scan) {
+        reportBtn.addEventListener('click', (e) => downloadReport(scan, e.currentTarget));
+      } else {
+        reportBtn.disabled = true;
+        reportBtn.title = 'Original scan not found (maybe deleted)';
+      }
+      resolveBtn.addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          await resolveSupportReport(r.id);
+          r.resolved = true;
+          renderSupport();
+        } catch (err) {
+          e.currentTarget.disabled = false;
+          e.currentTarget.textContent = '✗ Error';
+        }
+      });
+      tbody.appendChild(tr);
+    });
+  }
 
   // Column sorting (click header to toggle asc/desc)
   let sortKey = 'date';
@@ -486,5 +591,5 @@ export function createAdminDashboard(onLogout) {
     renderScans();
   })();
 
-  return { container, refresh: async () => { await loadScans(); await loadUsers(); renderScans(); } };
+  return { container, refresh: async () => { await loadScans(); await loadUsers(); renderScans(); if (supportReports !== null) await loadSupport(); } };
 }

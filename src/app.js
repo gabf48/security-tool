@@ -5,7 +5,7 @@ import { getCurrentWindow, currentMonitor, LogicalSize } from '@tauri-apps/api/w
 import { createLoginPage } from './pages/LoginPage.js';
 import { createAdminDashboard } from './pages/AdminDashboard.js';
 import { initAuth, subscribe, getAuthState, logout } from './lib/AuthContext.js';
-import { saveScan, getMyScans } from './lib/supabase.js';
+import { saveScan, getMyScans, submitSupportReport } from './lib/supabase.js';
 
 class SecurityScannerApp {
     constructor() {
@@ -281,6 +281,12 @@ class SecurityScannerApp {
                 container.innerHTML = `<div class="empty-state">Failed to load history: ${e.message || e}</div>`;
             }
         });
+
+        // Send Report button — flags the latest scan for developer review
+        const sendReportBtn = document.getElementById('sendReportBtn');
+        if (sendReportBtn) {
+            sendReportBtn.addEventListener('click', () => this.sendReportToSupport());
+        }
 
         // Settings button
         document.getElementById('settingsBtn').addEventListener('click', () => this.showModal('settingsModal'));
@@ -627,6 +633,41 @@ class SecurityScannerApp {
             progressListener.then((fn) => { if (typeof fn === 'function') fn(); });
             this.scanInProgress = false;
             this.setScanButtonState(true, 'Initiate Scan');
+        }
+    }
+
+    // Flag the user's latest cloud scan so the developer can review it in the
+    // Admin Dashboard. The full check details are already uploaded by saveScanToCloud;
+    // this only marks it as "needs attention".
+    async sendReportToSupport() {
+        const btn = document.getElementById('sendReportBtn');
+        try {
+            const authState = getAuthState();
+            if (!authState.session?.access_token || !authState.user) {
+                this.showError('Log in first — reports are sent from your account.');
+                return;
+            }
+            if (btn) { btn.disabled = true; btn.querySelector('span').textContent = 'Sending…'; }
+
+            const scans = await getMyScans();
+            const scan = scans && scans[0];
+            if (!scan) {
+                this.showError('Run a scan first — there is nothing to send yet.');
+                return;
+            }
+
+            await submitSupportReport({
+                user_id: authState.user.id,
+                scan_created_at: scan.created_at,
+                computer_name: scan.computer_name || null,
+                score: scan.summary?.score ?? null,
+            });
+            this.showError('✅ Report sent to support — it will be reviewed.');
+        } catch (e) {
+            console.error('Send report failed:', e);
+            this.showError('Failed to send report: ' + (e.message || e));
+        } finally {
+            if (btn) { btn.disabled = false; btn.querySelector('span').textContent = 'Send Report'; }
         }
     }
 

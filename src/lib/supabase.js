@@ -82,6 +82,34 @@ export async function getAllUsers() {
   return data;
 }
 
+// Support reports — a client flags their latest scan so the developer reviews it
+export async function submitSupportReport(report) {
+  const { data, error } = await supabase
+    .from('support_reports')
+    .insert(report)
+    .select();
+  if (error) throw error;
+  return data;
+}
+
+export async function getSupportReports() {
+  const { data, error } = await supabase
+    .from('support_reports')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  return data;
+}
+
+export async function resolveSupportReport(id) {
+  const { error } = await supabase
+    .from('support_reports')
+    .update({ resolved: true })
+    .eq('id', id);
+  if (error) throw error;
+}
+
 export async function getProfile(userId) {
   const { data, error } = await supabase
     .from('profiles')
