@@ -31,6 +31,24 @@ create policy "Admins can resolve support reports"
   on support_reports for update to authenticated
   using (exists (select 1 from profiles p where p.id = auth.uid() and p.role = 'admin'));
 
+-- ── Insert via RPC (SECURITY DEFINER) ──────────────────────────────────────
+-- The function takes the user id from the JWT session, not from client input,
+-- and writes with table-owner rights — immune to RLS-policy edge cases.
+create or replace function submit_support_report(
+  p_scan_created_at timestamptz,
+  p_computer_name text,
+  p_score numeric
+) returns void
+language sql
+security definer
+set search_path = public
+as $$
+  insert into support_reports (user_id, scan_created_at, computer_name, score, recipient_email)
+  values (auth.uid(), p_scan_created_at, p_computer_name, p_score, 'gabf48@gmail.com');
+$$;
+
+grant execute on function submit_support_report(timestamptz, text, numeric) to authenticated;
+
 -- NOTE: if the Admin Dashboard already works for you (Users/All Scans tabs load),
 -- your profile already has role='admin' and these policies will match you.
 -- Otherwise set it: update profiles set role = 'admin' where email = 'your@email';

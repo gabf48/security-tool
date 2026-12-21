@@ -657,11 +657,9 @@ class SecurityScannerApp {
             }
 
             await submitSupportReport({
-                user_id: authState.user.id,
-                scan_created_at: scan.created_at,
-                computer_name: scan.computer_name || null,
+                scanCreatedAt: scan.created_at,
+                computerName: scan.computer_name || null,
                 score: scan.summary?.score ?? null,
-                recipient_email: 'gabf48@gmail.com',
             });
             this.showError('✅ Report sent to support — it will be reviewed.');
         } catch (e) {

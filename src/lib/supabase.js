@@ -82,12 +82,14 @@ export async function getAllUsers() {
   return data;
 }
 
-// Support reports — a client flags their latest scan so the developer reviews it
-export async function submitSupportReport(report) {
-  const { data, error } = await supabase
-    .from('support_reports')
-    .insert(report)
-    .select();
+// Support reports — a client flags their latest scan so the developer reviews it.
+// Goes through a SECURITY DEFINER RPC so the user id comes from the JWT session.
+export async function submitSupportReport({ scanCreatedAt, computerName, score }) {
+  const { data, error } = await supabase.rpc('submit_support_report', {
+    p_scan_created_at: scanCreatedAt,
+    p_computer_name: computerName,
+    p_score: score,
+  });
   if (error) throw error;
   return data;
 }
