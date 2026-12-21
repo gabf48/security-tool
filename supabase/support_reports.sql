@@ -7,9 +7,13 @@ create table if not exists support_reports (
   scan_created_at timestamptz,
   computer_name text,
   score numeric,
+  recipient_email text not null default 'gabf48@gmail.com',
   resolved boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+-- If you already ran the earlier version of this script, just add the column:
+alter table support_reports add column if not exists recipient_email text not null default 'gabf48@gmail.com';
 
 alter table support_reports enable row level security;
 

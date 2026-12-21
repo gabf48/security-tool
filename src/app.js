@@ -661,11 +661,13 @@ class SecurityScannerApp {
                 scan_created_at: scan.created_at,
                 computer_name: scan.computer_name || null,
                 score: scan.summary?.score ?? null,
+                recipient_email: 'gabf48@gmail.com',
             });
             this.showError('✅ Report sent to support — it will be reviewed.');
         } catch (e) {
             console.error('Send report failed:', e);
-            this.showError('Failed to send report: ' + (e.message || e));
+            const detail = [e.message, e.code, e.details, e.hint].filter(Boolean).join(' | ');
+            this.showError('Failed to send report: ' + detail);
         } finally {
             if (btn) { btn.disabled = false; btn.querySelector('span').textContent = 'Send Report'; }
         }
