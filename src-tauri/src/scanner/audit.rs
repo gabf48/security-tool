@@ -2,22 +2,19 @@ use crate::types::{CheckResult, CheckStatus, Severity};
 use crate::scanner::run_powershell;
 
 pub async fn check() -> CheckResult {
+    // auditpol /get /category:* /r emits CSV:
+    //   Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting
+    // Subcategory names and setting values are localized; the GUID is not.
     let script = r#"
         try {
-            $categories = auditpol /get /category:* /r
-            $lines = $categories -split "`n" | Where-Object { $_ -match "," }
-            $results = @()
-            foreach ($line in $lines) {
-                $parts = $line -split ","
-                if ($parts.Count -ge 4) {
-                    $results += @{
-                        Category = $parts[0].Trim()
-                        Subcategory = $parts[1].Trim()
-                        Setting = $parts[2].Trim()
-                    }
+            $csv = auditpol /get /category:* /r | ConvertFrom-Csv
+            @($csv) | Where-Object { $_.'Subcategory GUID' } | ForEach-Object {
+                @{
+                    Guid = $_.'Subcategory GUID'
+                    Name = $_.Subcategory
+                    Setting = $_.'Inclusion Setting'
                 }
-            }
-            $results | ConvertTo-Json
+            } | ConvertTo-Json
         } catch {
             Write-Error $_.Exception.Message
         }
@@ -25,7 +22,7 @@ pub async fn check() -> CheckResult {
 
     match run_powershell(script).await {
         Ok(output) => {
-            if output.contains("Write-Error") {
+            if output.contains("Write-Error") || output.trim().is_empty() {
                 return CheckResult {
                     id: "audit".to_string(),
                     name: "Audit Policy".to_string(),
@@ -40,49 +37,61 @@ pub async fn check() -> CheckResult {
             #[derive(serde::Deserialize)]
             #[allow(dead_code, non_snake_case)]
             struct AuditEntry {
-                Category: String,
-                Subcategory: String,
+                Guid: String,
+                Name: String,
                 Setting: String,
             }
 
             let entries: Vec<AuditEntry> = serde_json::from_str(&output).unwrap_or_default();
 
-            // Key security audit subcategories that should be enabled
-            let critical_audits = [
-                "Security System Extension",
-                "System Integrity",
-                "IPsec Driver",
-                "Other System Events",
-                "Logon",
-                "Logoff",
-                "Account Lockout",
-                "IPsec Main Mode",
-                "IPsec Quick Mode",
-                "IPsec Extended Mode",
-                "Audit Policy Change",
-                "Authentication Policy Change",
-                "Authorization Policy Change",
-                "MPSSVC Rule-Level Policy Change",
-                "Filtering Platform Policy Change",
-                "Other Policy Change Events",
-                "Sensitive Privilege Use",
-                "Non Sensitive Privilege Use",
-                "Process Creation",
-                "Process Termination",
-                "DPAPI Activity",
-                "RPC Events",
+            // Key security audit subcategories that should be enabled,
+            // matched by GUID (stable across Windows languages).
+            const CRITICAL_GUIDS: &[(&str, &str)] = &[
+                ("0CCE9211-69AE-11D9-BED3-505054503030", "Security System Extension"),
+                ("0CCE9212-69AE-11D9-BED3-505054503030", "System Integrity"),
+                ("0CCE9213-69AE-11D9-BED3-505054503030", "IPsec Driver"),
+                ("0CCE9214-69AE-11D9-BED3-505054503030", "Other System Events"),
+                ("0CCE9215-69AE-11D9-BED3-505054503030", "Logon"),
+                ("0CCE9216-69AE-11D9-BED3-505054503030", "Logoff"),
+                ("0CCE9217-69AE-11D9-BED3-505054503030", "Account Lockout"),
+                ("0CCE9218-69AE-11D9-BED3-505054503030", "IPsec Main Mode"),
+                ("0CCE9219-69AE-11D9-BED3-505054503030", "IPsec Quick Mode"),
+                ("0CCE921A-69AE-11D9-BED3-505054503030", "IPsec Extended Mode"),
+                ("0CCE9228-69AE-11D9-BED3-505054503030", "Sensitive Privilege Use"),
+                ("0CCE9229-69AE-11D9-BED3-505054503030", "Non Sensitive Privilege Use"),
+                ("0CCE922B-69AE-11D9-BED3-505054503030", "Process Creation"),
+                ("0CCE922C-69AE-11D9-BED3-505054503030", "Process Termination"),
+                ("0CCE922D-69AE-11D9-BED3-505054503030", "DPAPI Activity"),
+                ("0CCE922E-69AE-11D9-BED3-505054503030", "RPC Events"),
+                ("0CCE922F-69AE-11D9-BED3-505054503030", "Audit Policy Change"),
+                ("0CCE9230-69AE-11D9-BED3-505054503030", "Authentication Policy Change"),
+                ("0CCE9231-69AE-11D9-BED3-505054503030", "Authorization Policy Change"),
+                ("0CCE9232-69AE-11D9-BED3-505054503030", "MPSSVC Rule-Level Policy Change"),
+                ("0CCE9233-69AE-11D9-BED3-505054503030", "Filtering Platform Policy Change"),
+                ("0CCE9234-69AE-11D9-BED3-505054503030", "Other Policy Change Events"),
             ];
 
             let mut missing = Vec::new();
             let mut configured = Vec::new();
 
             for entry in &entries {
-                if critical_audits.contains(&entry.Subcategory.as_str()) {
-                    if entry.Setting == "No Auditing" {
-                        missing.push(entry.Subcategory.clone());
-                    } else {
-                        configured.push(format!("{} ({})", entry.Subcategory, entry.Setting));
-                    }
+                let guid = entry.Guid.trim().to_uppercase();
+                let known = CRITICAL_GUIDS.iter().any(|(g, _)| {
+                    guid == format!("{{{}}}", g) || guid.trim_matches(['{', '}']) == *g
+                });
+                if !known {
+                    continue;
+                }
+                // "No Auditing" is localized; anything mentioning Success/Failure
+                // is configured, otherwise fall back to known no-audit phrasings.
+                let s = entry.Setting.to_lowercase();
+                let is_configured = s.contains("success") || s.contains("failure")
+                    || s.contains("reușit") || s.contains("reușită")
+                    || s.contains("verbunden") || s.contains("éxito") || s.contains("errore");
+                if is_configured {
+                    configured.push(format!("{} ({})", entry.Name, entry.Setting));
+                } else {
+                    missing.push(entry.Name.clone());
                 }
             }
 

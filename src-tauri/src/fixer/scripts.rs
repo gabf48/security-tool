@@ -143,10 +143,41 @@ Write-Output 'DONE'
         "audit",
         r#"
 $ErrorActionPreference='Stop'
-function Do-Fix($name,$blk){ try { & $blk | Out-Null; Write-Output "OK: $name" } catch { Write-Output "FAIL: $name - $($_.Exception.Message)" } }
-$subs = @('Logon','Logoff','Account Lockout','Security System Extension','System Integrity','IPsec Driver','Other System Events','Audit Policy Change','Authentication Policy Change','Authorization Policy Change','MPSSVC Rule-Level Policy Change','Filtering Platform Policy Change','Other Policy Change Events','Sensitive Privilege Use','Non Sensitive Privilege Use','Process Creation','Process Termination','DPAPI Activity','RPC Events','IPsec Main Mode','IPsec Quick Mode','IPsec Extended Mode')
-foreach ($sub in $subs) {
-    Do-Fix "audit $sub" { auditpol /set /subcategory:"$sub" /success:enable /failure:enable }
+function Do-Fix($name,$blk){ try { & $blk | Out-Null; if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" }; Write-Output "OK: $name" } catch { Write-Output "FAIL: $name - $($_.Exception.Message)" } }
+# Resolve localized subcategory names by GUID so the fix works on any Windows language.
+$names = @{}
+try {
+    auditpol /get /category:* /r 2>$null | ConvertFrom-Csv | ForEach-Object {
+        if ($_.'Subcategory GUID') { $names[$_.'Subcategory GUID'.Trim()] = $_.Subcategory }
+    }
+} catch { }
+$guids = @(
+'{0CCE9211-69AE-11D9-BED3-505054503030}', # Security System Extension
+'{0CCE9212-69AE-11D9-BED3-505054503030}', # System Integrity
+'{0CCE9213-69AE-11D9-BED3-505054503030}', # IPsec Driver
+'{0CCE9214-69AE-11D9-BED3-505054503030}', # Other System Events
+'{0CCE9215-69AE-11D9-BED3-505054503030}', # Logon
+'{0CCE9216-69AE-11D9-BED3-505054503030}', # Logoff
+'{0CCE9217-69AE-11D9-BED3-505054503030}', # Account Lockout
+'{0CCE9218-69AE-11D9-BED3-505054503030}', # IPsec Main Mode
+'{0CCE9219-69AE-11D9-BED3-505054503030}', # IPsec Quick Mode
+'{0CCE921A-69AE-11D9-BED3-505054503030}', # IPsec Extended Mode
+'{0CCE9228-69AE-11D9-BED3-505054503030}', # Sensitive Privilege Use
+'{0CCE9229-69AE-11D9-BED3-505054503030}', # Non Sensitive Privilege Use
+'{0CCE922B-69AE-11D9-BED3-505054503030}', # Process Creation
+'{0CCE922C-69AE-11D9-BED3-505054503030}', # Process Termination
+'{0CCE922D-69AE-11D9-BED3-505054503030}', # DPAPI Activity
+'{0CCE922E-69AE-11D9-BED3-505054503030}', # RPC Events
+'{0CCE922F-69AE-11D9-BED3-505054503030}', # Audit Policy Change
+'{0CCE9230-69AE-11D9-BED3-505054503030}', # Authentication Policy Change
+'{0CCE9231-69AE-11D9-BED3-505054503030}', # Authorization Policy Change
+'{0CCE9232-69AE-11D9-BED3-505054503030}', # MPSSVC Rule-Level Policy Change
+'{0CCE9233-69AE-11D9-BED3-505054503030}', # Filtering Platform Policy Change
+'{0CCE9234-69AE-11D9-BED3-505054503030}'  # Other Policy Change Events
+)
+foreach ($g in $guids) {
+    $label = if ($names.ContainsKey($g)) { $names[$g] } else { $g }
+    Do-Fix "audit $label" { auditpol /set /subcategory:$g /success:enable /failure:enable }
 }
 Write-Output 'DONE'
 "#,
