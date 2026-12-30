@@ -849,7 +849,9 @@ class SecurityScannerApp {
                 : '';
             const dur = this.checkDurations[check.id];
             const durText = dur == null ? '' : (dur >= 1000 ? `⏱ ${(dur / 1000).toFixed(1)}s` : `⏱ ${dur}ms`);
-            const fix = (check.status === 'failed' || check.status === 'warning')
+            // Fix buttons also on 'error' checks (e.g. audit policy query
+            // failures) - the fix script elevates itself via UAC.
+            const fix = (check.status === 'failed' || check.status === 'warning' || check.status === 'error')
                 ? this.fixableFixes.get(check.id) : null;
             return `
             <div class="check-item ${check.status}">

@@ -4,33 +4,53 @@ use crate::scanner::run_powershell;
 pub async fn check() -> CheckResult {
     // auditpol /get /category:* /r emits CSV:
     //   Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting
-    // Subcategory names and setting values are localized; the GUID is not.
+    // Header names AND setting values are localized; GUIDs and column order are not.
+    // Parse positionally and keep only lines containing a GUID.
     let script = r#"
         try {
-            $csv = auditpol /get /category:* /r | ConvertFrom-Csv
-            @($csv) | Where-Object { $_.'Subcategory GUID' } | ForEach-Object {
-                @{
-                    Guid = $_.'Subcategory GUID'
-                    Name = $_.Subcategory
-                    Setting = $_.'Inclusion Setting'
+            $out = & auditpol /get /category:* /r 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                Write-Output ('AUDITPOL_ERROR: exit ' + $LASTEXITCODE + ' - ' + (($out | Out-String).Trim()))
+                exit
+            }
+            $out | Where-Object { $_ -match '\{[0-9A-Fa-f-]{36}\}' } | ForEach-Object {
+                $p = $_ -split ','
+                if ($p.Count -ge 5) {
+                    @{
+                        Guid = $p[3].Trim()
+                        Name = $p[2].Trim()
+                        Setting = $p[4].Trim()
+                    }
                 }
             } | ConvertTo-Json
         } catch {
-            Write-Error $_.Exception.Message
+            Write-Output ('AUDITPOL_ERROR: ' + $_.Exception.Message)
         }
     "#;
 
     match run_powershell(script).await {
         Ok(output) => {
-            if output.contains("Write-Error") || output.trim().is_empty() {
+            if let Some(pos) = output.find("AUDITPOL_ERROR:") {
+                let msg = output[pos..].trim().to_string();
                 return CheckResult {
                     id: "audit".to_string(),
                     name: "Audit Policy".to_string(),
                     description: "Verify security audit policies are configured".to_string(),
                     severity: Severity::Medium,
                     status: CheckStatus::Error,
-                    details: "Failed to query audit policy (needs Admin)".to_string(),
-                    remediation: Some("Run as Administrator for accurate audit policy status".to_string()),
+                    details: format!("Failed to query audit policy: {}", msg),
+                    remediation: Some("Try running the app as Administrator for accurate audit policy status".to_string()),
+                };
+            }
+            if output.trim().is_empty() {
+                return CheckResult {
+                    id: "audit".to_string(),
+                    name: "Audit Policy".to_string(),
+                    description: "Verify security audit policies are configured".to_string(),
+                    severity: Severity::Medium,
+                    status: CheckStatus::Error,
+                    details: "auditpol returned no data".to_string(),
+                    remediation: Some("Try running the app as Administrator for accurate audit policy status".to_string()),
                 };
             }
 
