@@ -1,5 +1,5 @@
 // AdminDashboard.js
-import { getAllUsers, getAllScans, getSupportReports, resolveSupportReport } from '../lib/supabase.js';
+import { getAllUsers, getAllScans, getSupportReports, resolveSupportReport, getAllFixHistory } from '../lib/supabase.js';
 import { formatDate, formatDuration } from '../lib/utils.js';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -16,6 +16,7 @@ export function createAdminDashboard(onLogout) {
       <button class="admin-tab-btn active" data-tab="users">Users (${0})</button>
       <button class="admin-tab-btn" data-tab="scans">All Scans (${0})</button>
       <button class="admin-tab-btn" data-tab="support">📥 Support Reports (${0})</button>
+      <button class="admin-tab-btn" data-tab="fixes">🔧 Fix History (${0})</button>
     </div>
 
     <div class="admin-tab-content active" id="tab-users">
@@ -80,6 +81,28 @@ export function createAdminDashboard(onLogout) {
       </div>
       <div class="loading" id="support-loading">Loading support reports...</div>
       <div class="empty-state" id="support-empty" style="display: none;">No support reports</div>
+    </div>
+
+    <div class="admin-tab-content" id="tab-fixes">
+      <div class="fix-stats" id="fix-stats"></div>
+      <div class="table-container">
+        <table class="admin-table" id="fixes-table">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Fix</th>
+              <th>Risk</th>
+              <th>Result</th>
+              <th>Computer</th>
+              <th>Version</th>
+              <th>Date</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="loading" id="fixes-loading">Loading fix history...</div>
+      <div class="empty-state" id="fixes-empty" style="display: none;">No fixes recorded</div>
     </div>
   `;
 
@@ -265,6 +288,30 @@ export function createAdminDashboard(onLogout) {
       background: var(--bg-tertiary);
       color: var(--text-primary);
     }
+    .fix-stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .fix-stat-chip {
+      font-size: 11px;
+      padding: 3px 10px;
+      border-radius: 12px;
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-color);
+    }
+    .fix-stat-chip.ok { background: var(--success-bg); color: var(--success); border-color: transparent; }
+    .fix-stat-chip.fail { background: var(--danger-bg); color: var(--danger); border-color: transparent; }
+    .fix-risk {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 10px;
+      background: var(--bg-tertiary);
+      color: var(--text-secondary);
+    }
+    .fix-risk.medium { background: #fef3c7; color: #92400e; }
   `;
   document.head.appendChild(style);
 
@@ -284,8 +331,78 @@ export function createAdminDashboard(onLogout) {
         renderScans();
       }
       if (tab === 'support') loadSupport();
+      if (tab === 'fixes' && fixHistory === null) loadFixHistory();
     });
   });
+
+  // ── Fix History tab ───────────────────────────────────────────────────
+  let fixHistory = null; // null = not loaded yet
+
+  async function loadFixHistory() {
+    const loading = container.querySelector('#fixes-loading');
+    const empty = container.querySelector('#fixes-empty');
+    const tabBtn = container.querySelector('[data-tab="fixes"]');
+    loading.style.display = 'block';
+    empty.style.display = 'none';
+    try {
+      fixHistory = await getAllFixHistory();
+      tabBtn.textContent = `🔧 Fix History (${fixHistory.length})`;
+      renderFixHistory();
+    } catch (err) {
+      console.error('Failed to load fix history:', err);
+      loading.style.display = 'none';
+      empty.style.display = 'block';
+      empty.textContent = 'Failed to load — check that the fix_history table exists (run supabase/fix_history.sql in the Supabase SQL editor)';
+    } finally {
+      loading.style.display = 'none';
+    }
+  }
+
+  function renderFixHistory() {
+    const tbody = container.querySelector('#fixes-table tbody');
+    const empty = container.querySelector('#fixes-empty');
+    const stats = container.querySelector('#fix-stats');
+    tbody.innerHTML = '';
+    const rows = fixHistory || [];
+    if (rows.length === 0) {
+      empty.style.display = 'block';
+      stats.innerHTML = '';
+      return;
+    }
+    empty.style.display = 'none';
+
+    // Efficiency overview: per-fix success rate
+    const byFix = {};
+    for (const r of rows) {
+      byFix[r.fix_id] = byFix[r.fix_id] || { total: 0, ok: 0 };
+      byFix[r.fix_id].total++;
+      if (r.success) byFix[r.fix_id].ok++;
+    }
+    const okTotal = rows.filter(r => r.success).length;
+    stats.innerHTML = `
+      <span class="fix-stat-chip">Overall: <strong>${Math.round(okTotal / rows.length * 100)}%</strong> success (${okTotal}/${rows.length})</span>
+      ${Object.entries(byFix)
+        .sort((a, b) => b[1].total - a[1].total)
+        .map(([fixId, s]) => `<span class="fix-stat-chip ${s.ok === s.total ? 'ok' : s.ok === 0 ? 'fail' : ''}" title="${s.ok} of ${s.total} succeeded">${fixId}: ${s.ok}/${s.total}</span>`)
+        .join('')}
+    `;
+
+    rows.forEach(r => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${usersById[r.user_id]?.email || 'Unknown'}</td>
+        <td title="${r.output || ''}">${r.fix_id}</td>
+        <td><span class="fix-risk ${r.risk || 'low'}">${r.risk || 'low'}</span></td>
+        <td>${r.success
+            ? '<span class="count-badge passed">OK</span>'
+            : '<span class="count-badge failed">FAIL</span>'}</td>
+        <td>${r.computer_name || 'Unknown'}</td>
+        <td>${r.tool_version || '—'}</td>
+        <td>${formatDate(r.created_at)}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
 
   // ── Support Reports tab ──────────────────────────────────────────────
   let supportReports = null; // null = not loaded yet
@@ -591,5 +708,5 @@ export function createAdminDashboard(onLogout) {
     renderScans();
   })();
 
-  return { container, refresh: async () => { await loadScans(); await loadUsers(); renderScans(); if (supportReports !== null) await loadSupport(); } };
+  return { container, refresh: async () => { await loadScans(); await loadUsers(); renderScans(); if (supportReports !== null) await loadSupport(); if (fixHistory !== null) await loadFixHistory(); } };
 }

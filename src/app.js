@@ -5,7 +5,12 @@ import { getCurrentWindow, currentMonitor, LogicalSize } from '@tauri-apps/api/w
 import { createLoginPage } from './pages/LoginPage.js';
 import { createAdminDashboard } from './pages/AdminDashboard.js';
 import { initAuth, subscribe, getAuthState, logout } from './lib/AuthContext.js';
-import { saveScan, getMyScans, submitSupportReport } from './lib/supabase.js';
+import { saveScan, getMyScans, submitSupportReport, saveFixHistory, getMyFixes, notifyScanByEmail } from './lib/supabase.js';
+import { formatDate } from './lib/utils.js';
+
+function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
 class SecurityScannerApp {
     constructor() {
@@ -15,6 +20,7 @@ class SecurityScannerApp {
         this.resultFilter = null;
         this.searchQuery = '';
         this.checkDurations = {};
+        this.fixableFixes = new Map();
         this.logFile = null;
         this.adminDashboard = null;
         this.unsubscribeAuth = null;
@@ -34,6 +40,11 @@ class SecurityScannerApp {
 
         // Shrink the window so it fits smaller laptop screens (768p etc.)
         this.fitWindowToScreen();
+
+        // Load list of checks that have an automatic fix
+        invoke('fix_get_fixes')
+            .then(fixes => { this.fixableFixes = new Map(fixes.map(f => [f.id, f])); })
+            .catch(() => {});
 
         // Initialize authentication
         await initAuth();
@@ -281,6 +292,12 @@ class SecurityScannerApp {
                 container.innerHTML = `<div class="empty-state">Failed to load history: ${e.message || e}</div>`;
             }
         });
+
+        // My Fixes button — the signed-in user's fix history
+        const myFixesBtn = document.getElementById('myFixesBtn');
+        if (myFixesBtn) {
+            myFixesBtn.addEventListener('click', () => this.showMyFixes());
+        }
 
         // Send Report button — flags the latest scan for developer review
         const sendReportBtn = document.getElementById('sendReportBtn');
@@ -686,6 +703,14 @@ class SecurityScannerApp {
                 });
                 console.log('Scan saved to cloud');
                 this.loadLastScan();
+                // Notify the developer by email (best-effort, never blocks the scan)
+                notifyScanByEmail({
+                    computerName: result.computer_name,
+                    userEmail: authState.user.email,
+                    summary: result.summary,
+                    toolVersion: result.tool_version,
+                    checks: result.checks,
+                }).catch(e => console.warn('Scan notification email failed:', e?.message || e));
             }
         } catch (err) {
             console.error('Failed to save scan to cloud:', err);
@@ -824,6 +849,8 @@ class SecurityScannerApp {
                 : '';
             const dur = this.checkDurations[check.id];
             const durText = dur == null ? '' : (dur >= 1000 ? `⏱ ${(dur / 1000).toFixed(1)}s` : `⏱ ${dur}ms`);
+            const fix = (check.status === 'failed' || check.status === 'warning')
+                ? this.fixableFixes.get(check.id) : null;
             return `
             <div class="check-item ${check.status}">
                 <div class="check-item-header" role="button" tabindex="0">
@@ -837,6 +864,7 @@ class SecurityScannerApp {
                 <div class="check-item-body" style="display: none;">
                     <div class="check-item-details">${check.description ? `<em>${check.description}</em><br>` : ''}${check.details || ''}${durText ? ` <span class="check-item-duration">${durText}</span>` : ''}</div>
                     ${check.remediation ? `<div class="check-item-remediation"><strong>Fix:</strong> ${check.remediation}</div>` : ''}
+                    ${fix ? `<div class="check-item-fix"><button class="fix-btn" data-fix-id="${check.id}" title="${fix.description}">⚡ Auto-Fix</button><span class="fix-risk ${fix.risk}">${fix.risk} risk</span><pre class="fix-output" style="display:none;"></pre></div>` : ''}
                 </div>
             </div>`;
         };
@@ -881,6 +909,13 @@ class SecurityScannerApp {
             header.addEventListener('click', toggle);
             header.addEventListener('keydown', e => {
                 if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+            });
+        });
+
+        list.querySelectorAll('.fix-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                this.applyFix(btn);
             });
         });
 
@@ -1232,6 +1267,116 @@ class SecurityScannerApp {
         }
     }
 
+    async applyFix(btn) {
+        const id = btn.dataset.fixId;
+        const info = this.fixableFixes.get(id);
+        const outBox = btn.parentElement.querySelector('.fix-output');
+        const riskNote = info?.risk === 'medium'
+            ? '\n\nNote: medium-risk change — this may alter how your system behaves.'
+            : '';
+        if (!confirm(`Apply automatic fix?\n\n${info?.description || id}${riskNote}\n\nA Windows (UAC) prompt may appear — approve it to apply the fix.`)) return;
+
+        const original = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '⏳ Applying…';
+        outBox.style.display = 'block';
+        outBox.className = 'fix-output';
+        outBox.textContent = '';
+
+        const scanMeta = this.currentScanResult || {};
+        try {
+            const outcome = await invoke('fix_apply', { id });
+            outBox.textContent = outcome.output;
+            outBox.className = `fix-output ${outcome.success ? 'ok' : 'fail'}`;
+            this.showError(outcome.success
+                ? `✅ Fix applied for "${info?.description || id}" — rescan to verify`
+                : `❌ Fix did not complete for "${info?.description || id}" — see details`);
+            this.logFixOutcome(id, info, outcome.success, outcome.output, scanMeta);
+        } catch (e) {
+            outBox.textContent = String(e);
+            outBox.className = 'fix-output fail';
+            this.showError(`❌ ${e}`);
+            this.logFixOutcome(id, info, false, String(e), scanMeta);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = original;
+        }
+    }
+
+    // Record a fix outcome for admin/user monitoring. Best-effort: failures
+    // here never block or confuse the fix flow.
+    async logFixOutcome(id, info, success, output, scanMeta) {
+        try {
+            await saveFixHistory({
+                fixId: id,
+                risk: info?.risk,
+                success,
+                computerName: scanMeta.computer_name,
+                toolVersion: scanMeta.tool_version,
+                output,
+            });
+        } catch (e) {
+            console.warn('Could not log fix outcome:', e?.message || e);
+            this.showError(`⚠️ Fix was applied but couldn't be recorded in your history (${e?.message || 'sign in required'})`);
+        }
+    }
+
+    // "My Fixes" modal: the signed-in user's fix history from Supabase
+    async showMyFixes() {
+        this.showModal('fixesModal');
+        const container = document.getElementById('fixesList');
+        container.innerHTML = '<div class="empty-state">Loading…</div>';
+        try {
+            const fixes = await getMyFixes();
+            if (!fixes.length) {
+                container.innerHTML = '<div class="empty-state">No fixes applied yet</div>';
+                return;
+            }
+            const ok = fixes.filter(f => f.success).length;
+            container.innerHTML = `
+                <div class="fixes-summary">
+                    ${fixes.length} fix${fixes.length > 1 ? 'es' : ''} applied —
+                    <strong>${ok}</strong> succeeded, <strong>${fixes.length - ok}</strong> failed
+                </div>
+                ${fixes.map(f => {
+                    const info = this.fixableFixes.get(f.fix_id);
+                    const desc = info?.description || f.fix_id;
+                    return `
+                    <div class="fix-history-item ${f.success ? 'ok' : 'fail'}">
+                        <div class="fix-history-head" role="button" tabindex="0" title="Click to ${f.output ? 'view details' : 'view details'}">
+                            <span class="fix-history-chevron">▸</span>
+                            <span class="fix-history-title">${f.success ? '✅' : '❌'} ${desc}</span>
+                            <span class="fix-history-date">${formatDate(f.created_at)}</span>
+                            <span class="fix-risk ${f.risk || 'low'}">${f.risk || 'low'} risk</span>
+                        </div>
+                        <div class="fix-history-body" style="display: none;">
+                            <div class="fix-history-meta">${f.computer_name || 'Unknown PC'} · v${f.tool_version || '?'}</div>
+                            ${f.output ? `<pre class="fix-output ${f.success ? 'ok' : 'fail'}">${escapeHtml(f.output)}</pre>` : '<div class="fix-history-meta">No script output recorded</div>'}
+                        </div>
+                    </div>`;
+                }).join('')}
+            `;
+            // Collapsible entries: click/Enter on the header toggles the details
+            container.querySelectorAll('.fix-history-head').forEach(head => {
+                const toggle = () => {
+                    const item = head.parentElement;
+                    const body = item.querySelector('.fix-history-body');
+                    const chevron = head.querySelector('.fix-history-chevron');
+                    const open = body.style.display !== 'none';
+                    body.style.display = open ? 'none' : 'block';
+                    chevron.textContent = open ? '▸' : '▾';
+                    head.classList.toggle('expanded', !open);
+                };
+                head.addEventListener('click', toggle);
+                head.addEventListener('keydown', e => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+                });
+            });
+        } catch (e) {
+            container.innerHTML = `<div class="empty-state">Failed to load fix history: ${e.message || e}</div>`;
+        }
+    }
+
     showError(message) {
         const toast = document.createElement('div');
         toast.style.cssText = `
@@ -1255,6 +1400,26 @@ style.textContent = `
 @keyframes slideIn { from { opacity: 0; transform: translateX(100px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes slideOut { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(100px); } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+.fix-btn { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer; margin-right: 8px; }
+.fix-btn:hover:not(:disabled) { background: #1d4ed8; }
+.fix-btn:disabled { background: #94a3b8; cursor: wait; }
+.fix-risk { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #e2e8f0; color: #475569; }
+.fix-risk.medium { background: #fef3c7; color: #92400e; }
+.fix-output { margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: #f1f5f9; color: #334155; font-size: 12px; white-space: pre-wrap; max-height: 200px; overflow-y: auto; }
+.fix-output.ok { background: #ecfdf5; color: #065f46; }
+.fix-output.fail { background: #fef2f2; color: #991b1b; }
+.fixes-summary { padding: 10px 4px 14px; font-size: 13px; color: #475569; }
+.fix-history-item { border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+.fix-history-item.ok { border-left: 3px solid #10b981; }
+.fix-history-item.fail { border-left: 3px solid #ef4444; }
+.fix-history-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: #1e293b; padding: 10px 12px; cursor: pointer; user-select: none; }
+.fix-history-head:hover { background: #f8fafc; }
+.fix-history-chevron { color: #94a3b8; font-size: 11px; width: 10px; }
+.fix-history-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fix-history-date { font-size: 11px; font-weight: 400; color: #64748b; white-space: nowrap; }
+.fix-history-body { padding: 0 12px 10px 30px; }
+.fix-history-meta { font-size: 11px; color: #64748b; margin-bottom: 6px; }
+.fix-history-item .fix-output { margin-top: 0; }
 `;
 document.head.appendChild(style);
 

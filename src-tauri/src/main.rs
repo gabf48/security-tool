@@ -1,5 +1,6 @@
 mod config;
 mod error;
+mod fixer;
 mod scanner;
 mod reporter;
 mod types;
@@ -75,6 +76,7 @@ pub fn run() {
             commands::start_scan,
             commands::email_report,
             commands::save_report,
+            commands::generate_report_html,
             commands::check_updates,
             commands::install_update,
             commands::get_config,
@@ -94,6 +96,9 @@ pub fn run() {
             commands::scan_get_all,
             // Admin
             commands::admin_get_users,
+            // Auto-fix
+            commands::fix_get_fixes,
+            commands::fix_apply,
             // Gmail audit
             commands::gmail_set_user,
             commands::gmail_set_client_id,
@@ -159,6 +164,14 @@ mod commands {
             .await
             .map(|p| p.to_string_lossy().to_string())
             .map_err(|e| e.to_string())
+    }
+
+    /// Generate the full HTML scan report in memory (used to attach it to
+    /// the developer-notification email).
+    #[tauri::command]
+    pub fn generate_report_html(scan_result: ScanResult) -> Result<String, String> {
+        let (html, _) = reporter::template::generate_report(&scan_result);
+        Ok(html)
     }
 
     #[tauri::command]
@@ -259,6 +272,19 @@ mod commands {
     #[tauri::command]
     pub async fn admin_get_users(access_token: String, state: State<'_, AppState>) -> std::result::Result<Vec<supabase::UserProfile>, String> {
         state.supabase.get_all_users(&access_token).await.map_err(|e| e.to_string())
+    }
+
+    // ===== AUTO-FIX COMMANDS =====
+    /// List all checks that have an automatic fix (id + description + risk).
+    #[tauri::command]
+    pub fn fix_get_fixes() -> Vec<fixer::FixInfo> {
+        fixer::fixable_fixes()
+    }
+
+    /// Apply the automatic fix for one check. May show a UAC prompt.
+    #[tauri::command]
+    pub async fn fix_apply(id: String) -> Result<fixer::FixOutcome, String> {
+        fixer::apply_fix(&id).await.map_err(|e| e.to_string())
     }
 
     // ===== GMAIL AUDIT COMMANDS =====
