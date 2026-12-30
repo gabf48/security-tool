@@ -172,16 +172,19 @@ jobs:
         run: |
           set -euo pipefail
           REF_NAME="${{ github.ref_name }}"
+          # This job has no checkout step, so gh cannot infer the repo from
+          # a git remote - always pass -R explicitly.
+          REPO="${{ github.repository }}"
           # tauri-action may have already created the release for this tag;
           # only create it if missing, then upload all artifacts.
-          if gh release view "$REF_NAME" --json tagName >/dev/null 2>&1; then
+          if gh release view "$REF_NAME" -R "$REPO" --json tagName >/dev/null 2>&1; then
             echo "Release $REF_NAME already exists (created by tauri-action)"
           else
-            gh release create "$REF_NAME" \
+            gh release create "$REF_NAME" -R "$REPO" \
               --title "SmartScan v${{ steps.version.outputs.VERSION }}" \
               --notes "See commit history for details"
           fi
-          gh release upload "$REF_NAME" release-files/* --clobber
+          gh release upload "$REF_NAME" release-files/* -R "$REPO" --clobber
 
       - name: Upload Updater JSON
         uses: actions/upload-artifact@v4
