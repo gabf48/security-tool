@@ -36,6 +36,7 @@ pub struct FixOutcome {
 /// All checks that have an automatic fix.
 pub fn fixable_fixes() -> Vec<FixInfo> {
     let descriptions: HashMap<&str, (&str, &str)> = HashMap::from([
+        ("bitlocker", ("Encrypt unprotected drives with BitLocker (TPM + recovery key saved to Desktop)", "medium")),
         ("windows_updates", ("Install pending critical/important Windows updates", "medium")),
         ("uac", ("Re-enable UAC with default (secure) settings", "low")),
         ("defender", ("Enable Windows Defender real-time protection", "low")),

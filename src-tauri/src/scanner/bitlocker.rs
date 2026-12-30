@@ -3,6 +3,9 @@ use crate::scanner::run_powershell;
 
 pub async fn check() -> CheckResult {
     let script = r#"
+        if (-not (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) {
+            '{"Error":"unavailable"}'
+        } else {
         $volumes = Get-BitLockerVolume | Where-Object { $_.VolumeType -eq 'OperatingSystem' -or $_.VolumeType -eq 'FixedData' }
         $results = @()
         foreach ($vol in $volumes) {
@@ -15,6 +18,7 @@ pub async fn check() -> CheckResult {
             }
         }
         $results | ConvertTo-Json
+        }
     "#;
 
     match run_powershell(script).await {
@@ -27,6 +31,21 @@ pub async fn check() -> CheckResult {
                 EncryptionPercentage: u32,
                 VolumeType: String,
                 KeyProtector: Option<Vec<String>>,
+            }
+
+            // Windows Home has no BitLocker management cmdlets at all
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&output) {
+                if v.get("Error").and_then(|e| e.as_str()) == Some("unavailable") {
+                    return CheckResult {
+                        id: "bitlocker".to_string(),
+                        name: "BitLocker Drive Encryption".to_string(),
+                        description: "Verify drives are encrypted with BitLocker".to_string(),
+                        severity: Severity::Medium,
+                        status: CheckStatus::Warning,
+                        details: "BitLocker management is not available on this Windows edition (Home does not include BitLocker)".to_string(),
+                        remediation: Some("Upgrade to Pro/Enterprise for BitLocker, or enable Device Encryption if supported (Settings > Privacy & Security > Device encryption)".to_string()),
+                    };
+                }
             }
 
             let volumes: Vec<VolumeInfo> = serde_json::from_str(&output).unwrap_or_default();

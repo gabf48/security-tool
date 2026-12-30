@@ -5,13 +5,41 @@
 //! by a final "DONE" line so the Rust side can parse per-action results.
 //!
 //! Checks with no entry here are intentionally not auto-fixable
-//! (bitlocker, secureboot, browsers, bookmarks, suspicious_files,
+//! (secureboot, browsers, bookmarks, suspicious_files,
 //! hidden_persistence, listening_ports, gmail, wifi).
 
 use std::collections::HashMap;
 
 pub fn fix_scripts() -> HashMap<&'static str, &'static str> {
     let mut m = HashMap::new();
+
+    m.insert(
+        "bitlocker",
+        r#"
+$ErrorActionPreference='Stop'
+function Do-Fix($name,$blk){ try { & $blk | Out-Null; Write-Output "OK: $name" } catch { Write-Output "FAIL: $name - $($_.Exception.Message)" } }
+if (-not (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)) {
+    Write-Output 'FAIL: BitLocker is not available on this Windows edition (Home does not include BitLocker management). Options: upgrade to Pro/Enterprise, or enable Device Encryption if the device supports it (Settings > Privacy & Security > Device encryption).'
+    Write-Output 'DONE'
+    exit 0
+}
+$vol = @(Get-BitLockerVolume | Where-Object { ($_.VolumeType -eq 'OperatingSystem' -or $_.VolumeType -eq 'FixedData') -and $_.ProtectionStatus -ne 'On' -and $_.ProtectionStatus -ne 'OnWithAutoUnlock' -and $_.EncryptionPercentage -eq 0 })
+if ($vol.Count -eq 0) {
+    Write-Output 'OK: all fixed drives already protected or currently encrypting'
+    Write-Output 'DONE'
+    exit 0
+}
+$recDir = Join-Path ([Environment]::GetFolderPath('Desktop')) ('BitLocker-Recovery-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Path $recDir -Force | Out-Null
+foreach ($v in $vol) {
+    Do-Fix "enable BitLocker on $($v.MountPoint)" {
+        Enable-BitLocker -MountPoint $v.MountPoint -TpmProtector -RecoveryKeyProtector -RecoveryKeyPath $recDir -ErrorAction Stop | Out-Null
+    }
+}
+Write-Output "OK: recovery keys (.bek) saved in $recDir - back them up now (USB/cloud), they are needed if the TPM ever fails"
+Write-Output 'DONE'
+"#,
+    );
 
     m.insert(
         "windows_updates",
